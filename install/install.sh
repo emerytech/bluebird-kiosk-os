@@ -285,6 +285,18 @@ log "staging bluebird_kiosk + bluebird_gesture Python packages"
 # PYTHONPATH=/opt/bluebird-kiosk/src in the systemd units. No pip install
 # needed; the apt-installed python3-fastapi / python3-uvicorn / etc. provide
 # the third-party deps.
+# Validate legacy originals with the new reader before switching code.
+# Run only as the kiosk account, from a root-owned readable staging path.
+if [[ -s /var/lib/bluebird-kiosk/cache.db ]]; then
+  (
+    stage=$(mktemp -d /opt/bluebird-kiosk-upgrade.XXXXXXXX) || exit 1
+    trap 'rm -rf -- "$stage"' EXIT
+    chmod 755 "$stage" || exit 1
+    rsync -a --chmod=D755,F644 --exclude=__pycache__ "$KIOSK_OS/apps/bluebird_kiosk/" "$stage/bluebird_kiosk/" || exit 1
+    cd "$stage" || exit 1
+    runuser -u bluebird-kiosk -- env -i PATH=/usr/bin:/bin PYTHONPATH="$stage" /usr/bin/python3 -B -m bluebird_kiosk.services.upgrade_cache
+  ) || { echo "Offline cache verification failed. Retry the update when connected." >&2; exit 1; }
+fi
 install -d /opt/bluebird-kiosk/src
 rsync -a --delete "$KIOSK_OS/apps/bluebird_kiosk/" /opt/bluebird-kiosk/src/bluebird_kiosk/
 rsync -a --delete "$KIOSK_OS/apps/bluebird_gesture/" /opt/bluebird-kiosk/src/bluebird_gesture/

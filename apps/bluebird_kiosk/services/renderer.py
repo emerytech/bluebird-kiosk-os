@@ -38,19 +38,24 @@ def collect_slideshow_media(cache: KioskLocalCache) -> List[Dict[str, Any]]:
     """
     rows = cache.list_rows("lw_media")
     out: List[Dict[str, Any]] = []
+    # Load indexes once per refresh instead of reopening SQLite for each slide.
+    images, thumbs = ({b["media_id"]: b for b in cache.list_media_blobs(v)}
+                      for v in ("image", "thumb"))
     for row in rows:
         if row.get("published") in (False, 0):
             continue
         media_id = row.get("id")
         if media_id is None:
             continue
-        blob = cache.valid_media_blob(int(media_id))
+        blob = (cache.checked_blob(row, images.get(int(media_id)))
+                or cache.checked_blob(row, thumbs.get(int(media_id))))
         if blob is None or not blob.get("file_path"):
             continue
         out.append(
             {
                 "id": int(media_id),
                 "version": media_revision(row),
+                "preview": blob is thumbs.get(int(media_id)),
                 "caption": row.get("caption") or "",
                 "alt_text": row.get("alt_text") or "",
                 "taken_at": row.get("taken_at") or "",

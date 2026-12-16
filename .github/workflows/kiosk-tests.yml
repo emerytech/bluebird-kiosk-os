@@ -1,0 +1,44 @@
+name: Kiosk tests
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    name: Kiosk control plane and offline recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check launch scripts and recovery views
+        run: |
+          bash -n install/install.sh
+          bash -n build/live-build/config/includes.chroot/opt/bluebird-kiosk/bin/launch-kiosk-chromium
+          node --check apps/bluebird_kiosk/web/static/legacy_wall.js
+          node --check apps/bluebird_kiosk/web/static/beacon_offline.js
+      - name: Install test dependencies
+        run: |
+          python -m pip install 'fastapi==0.119.1' 'httpx==0.28.1' 'pydantic>=2,<3' \
+            'uvicorn>=0.27,<1' 'jinja2>=3.1,<4' 'requests>=2.31,<3' \
+            'bcrypt>=4,<6' python-multipart 'pytest>=8,<10' 'pytest-socket==0.7.0'
+      - name: Run synthetic kiosk suite
+        run: |
+          sandbox=$(mktemp -d)
+          cd "$sandbox"
+          env -i PATH="$PATH" HOME="$sandbox" TMPDIR="$sandbox" \
+            PYTHONPATH="$GITHUB_WORKSPACE/apps" \
+            BLUEBIRD_LOCAL_CACHE_DB="$sandbox/cache.db" \
+            BLUEBIRD_LOCAL_MEDIA_DIR="$sandbox/media" \
+            BLUEBIRD_LOCAL_VIDEO_DIR="$sandbox/video" \
+            BLUEBIRD_KIOSK_CONF="$sandbox/kiosk.conf" \
+            BLUEBIRD_LICENSE_TOKEN="$sandbox/license.token" \
+            python -B -m pytest -q -rs -p no:cacheprovider --disable-socket --allow-unix-socket \
+            "$GITHUB_WORKSPACE/apps/bluebird_kiosk/tests"

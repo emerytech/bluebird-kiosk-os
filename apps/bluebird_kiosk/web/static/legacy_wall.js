@@ -1,115 +1,76 @@
-// Local Legacy Wall slideshow — pulls /legacy-wall/api/media every minute and
-// cycles through cached images with a cross-fade. Designed to run forever in
-// a Chromium kiosk window with no human input.
-//
-// State machine:
-//   loading → empty (no cached media yet, retry every 30s)
-//   loading → showing (cycles forever, re-fetches list every 60s)
-//   showing → empty (list went to zero after a re-fetch)
+// Keep a single refresh loop. Never advance the visible layer on a failed load.
+const SLIDE_MS = 6000;
+const state = {media: [], current: null, due: 0};
+const layers = [...document.querySelectorAll('.lw-img')];
+const empty = document.getElementById('lw-empty');
+const statusLabel = document.getElementById('lw-status');
 
-const SLIDE_MS = 6000;            // dwell per image
-const LIST_REFRESH_MS = 60000;    // re-poll media list this often
-const EMPTY_RETRY_MS = 30000;     // when there's no media, retry list
+function source(m) {
+  return '/legacy-wall/media/' + m.id + '?v=' + encodeURIComponent(m.version || '') +
+    (m.preview ? '&preview=1' : '');
+}
 
-const els = {
-  imgA: document.getElementById('lw-img-a'),
-  imgB: document.getElementById('lw-img-b'),
-  empty: document.getElementById('lw-empty'),
-  caption: document.getElementById('lw-caption'),
-  count: document.getElementById('lw-count'),
-  status: document.getElementById('lw-status'),
-};
+function describe(i) {
+  const item = state.media[i];
+  document.getElementById('lw-caption').textContent = item ? item.caption || item.alt_text || '' : '';
+  document.getElementById('lw-count').textContent = item ? (i + 1) + ' of ' + state.media.length : '';
+}
 
-const state = {
-  media: [],
-  idx: 0,
-  active: 'a',
-  listTimer: null,
-  slideTimer: null,
-};
-
-// ── Network ─────────────────────────────────────────────────────────────────
-
-async function fetchMedia() {
-  try {
-    const resp = await fetch('/legacy-wall/api/media', { cache: 'no-store' });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const body = await resp.json();
-    state.media = Array.isArray(body.media) ? body.media : [];
-    setStatus(`${state.media.length} cached photo${state.media.length === 1 ? '' : 's'}`);
-  } catch (e) {
-    setStatus('Cache unavailable', true);
-    state.media = [];
+async function refresh() {
+  const response = await fetch('/legacy-wall/api/media', {cache:'no-store', signal:AbortSignal.timeout(4000)});
+  if (!response.ok) throw Error('cache');
+  const {media} = await response.json();
+  if (!Array.isArray(media)) throw Error('list');
+  state.media = media;
+  statusLabel.textContent = media.length + ' cached photo' + (media.length === 1 ? '' : 's');
+  statusLabel.classList.remove('warn');
+  const current = media.findIndex(m => source(m) === state.current);
+  // A revoked ID or old revision must never survive a successful refresh.
+  for (const layer of layers) {
+    if (!media.some(m => source(m) === layer.getAttribute('src'))) {
+      layer.classList.remove('is-visible');
+      layer.removeAttribute('src');
+    }
   }
-}
-
-function setStatus(text, warn = false) {
-  els.status.textContent = text;
-  els.status.classList.toggle('warn', !!warn);
-}
-
-// ── Rendering ──────────────────────────────────────────────────────────────
-
-function showEmpty() {
-  els.empty.classList.add('is-visible');
-  els.imgA.classList.remove('is-visible');
-  els.imgB.classList.remove('is-visible');
-  els.caption.textContent = '';
-  els.count.textContent = '';
-  clearTimeout(state.slideTimer);
-  state.slideTimer = setTimeout(loop, EMPTY_RETRY_MS);
-}
-
-function nextSlide() {
-  if (!state.media.length) {
-    showEmpty();
+  describe(current);
+  if (current < 0) {
+    state.current = null;
+    empty.classList.add('is-visible');
+  } else if (performance.now() < state.due || media.length === 1) return;
+  const incoming = layers.find(layer => !layer.classList.contains('is-visible'));
+  // Bound attempts per pass so even a corrupt library keeps polling for changes.
+  const start = current < 0 ? 0 : current + 1;
+  const offset = state.retry || 0;
+  for (let n = 0; n < Math.min(8,media.length); n++) {
+    const i = (start + offset + n) % media.length;
+    const url = source(media[i]);
+    if (url === state.current) continue;
+    incoming.src = url;
+    try {
+      await incoming.decode();
+    } catch {
+      incoming.removeAttribute('src');
+      continue;
+    }
+    for (const layer of layers) layer.classList.toggle('is-visible', layer === incoming);
+    empty.classList.remove('is-visible');
+    state.current = url;
+    state.due = performance.now() + SLIDE_MS;
+    state.retry = 0;
+    describe(i);
     return;
   }
-  els.empty.classList.remove('is-visible');
-
-  const media = state.media[state.idx % state.media.length];
-  state.idx = (state.idx + 1) % state.media.length;
-
-  const incoming = state.active === 'a' ? els.imgB : els.imgA;
-  const outgoing = state.active === 'a' ? els.imgA : els.imgB;
-  state.active = state.active === 'a' ? 'b' : 'a';
-
-  // Pre-load and only swap visibility once the image is decoded so we
-  // never show a half-loaded frame.
-  incoming.onload = () => {
-    incoming.classList.add('is-visible');
-    outgoing.classList.remove('is-visible');
-  };
-  incoming.onerror = () => {
-    // Skip broken image gracefully on the next tick.
-    incoming.classList.remove('is-visible');
-  };
-  incoming.src = `/legacy-wall/media/${media.id}?v=${encodeURIComponent(media.version || "")}`;
-
-  els.caption.textContent = media.caption || media.alt_text || '';
-  els.count.textContent = `${(state.idx === 0 ? state.media.length : state.idx)} of ${state.media.length}`;
+  state.retry = media.length ? (offset + 8) % media.length : 0;
 }
-
-// ── Loop ────────────────────────────────────────────────────────────────────
 
 async function loop() {
-  await fetchMedia();
-  nextSlide();
-  clearTimeout(state.slideTimer);
-  state.slideTimer = setTimeout(advance, SLIDE_MS);
+  try {
+    await refresh();
+  } catch {
+    // Transient local API failure isn't an authoritative empty inventory.
+    statusLabel.textContent = 'Cache unavailable';
+    statusLabel.classList.add('warn');
+  }
+  setTimeout(loop, 2000);
 }
-
-function advance() {
-  nextSlide();
-  state.slideTimer = setTimeout(advance, SLIDE_MS);
-}
-
-function scheduleListRefresh() {
-  clearInterval(state.listTimer);
-  state.listTimer = setInterval(fetchMedia, LIST_REFRESH_MS);
-}
-
-// ── Boot ────────────────────────────────────────────────────────────────────
-
 loop();
-scheduleListRefresh();

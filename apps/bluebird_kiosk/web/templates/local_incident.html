@@ -1,0 +1,137 @@
+<!-- ===== BlueBird active-incident takeover ===== -->
+<style>
+#lw-incident-modal{position:fixed;inset:0;z-index:2147483000;display:none;align-items:center;justify-content:center;padding:clamp(20px,4vw,64px);background:radial-gradient(120% 90% at 50% 0%,var(--inc-glow) 0%,rgba(6,8,14,0.97) 55%,rgba(4,5,10,0.99) 100%);opacity:0;transition:opacity .35s ease;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;color:#fff;text-align:center;--inc-accent:#ff3b30;--inc-glow:rgba(255,59,48,0.28);}
+#lw-incident-modal.lw-inc-on{opacity:1;}
+#lw-incident-modal[data-tier="training"]{--inc-accent:#ffb020;--inc-glow:rgba(255,176,32,0.26);}
+#lw-incident-modal[data-tier="demo"]{--inc-accent:#a855f7;--inc-glow:rgba(168,85,247,0.26);}
+.lw-inc-card{width:min(1100px,94vw);transform:scale(.97);transition:transform .35s ease;display:flex;flex-direction:column;align-items:center;gap:clamp(10px,1.6vh,22px);}
+#lw-incident-modal.lw-inc-on .lw-inc-card{transform:scale(1);}
+.lw-inc-kicker{font-size:clamp(15px,2.4vw,30px);font-weight:800;letter-spacing:.34em;color:var(--inc-accent);text-transform:uppercase;animation:lwIncPulse 1.6s ease-in-out infinite;}
+@keyframes lwIncPulse{0%,100%{opacity:1;}50%{opacity:.42;}}
+.lw-inc-type{font-size:clamp(46px,11vw,150px);font-weight:900;line-height:.98;letter-spacing:-.01em;text-shadow:0 0 40px var(--inc-glow);}
+.lw-inc-timer{font-size:clamp(18px,3vw,40px);font-weight:700;font-variant-numeric:tabular-nums;color:rgba(255,255,255,.72);letter-spacing:.06em;}
+.lw-inc-msg{font-size:clamp(20px,3.4vw,44px);font-weight:600;max-width:24ch;line-height:1.2;}
+.lw-inc-by{font-size:clamp(14px,1.8vw,24px);color:rgba(255,255,255,.6);font-weight:500;}
+.lw-inc-ackwrap{width:min(560px,80vw);display:flex;flex-direction:column;gap:8px;margin-top:4px;}
+.lw-inc-ackcount{font-size:clamp(13px,1.5vw,20px);color:rgba(255,255,255,.82);font-weight:600;}
+.lw-inc-acktrack{height:clamp(8px,1vh,14px);border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden;}
+.lw-inc-ackbar{height:100%;width:0%;border-radius:999px;background:var(--inc-accent);transition:width .6s ease;}
+.lw-inc-steps{display:flex;flex-direction:column;gap:clamp(8px,1.2vh,16px);width:min(720px,86vw);margin-top:clamp(6px,1.4vh,18px);}
+.lw-inc-step{display:flex;align-items:center;gap:16px;text-align:left;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:clamp(12px,1.6vh,20px) clamp(16px,2vw,26px);}
+.lw-inc-stepn{flex:0 0 auto;width:clamp(30px,3.4vw,46px);height:clamp(30px,3.4vw,46px);border-radius:999px;background:var(--inc-accent);color:#fff;font-weight:800;font-size:clamp(15px,1.8vw,24px);display:flex;align-items:center;justify-content:center;}
+.lw-inc-stept{font-size:clamp(16px,2vw,28px);font-weight:600;line-height:1.25;}
+.lw-inc-castwrap{width:min(720px,86vw);margin-top:clamp(6px,1.2vh,16px);background:rgba(255,255,255,.05);border-left:4px solid var(--inc-accent);border-radius:10px;padding:clamp(12px,1.6vh,18px) clamp(16px,2vw,24px);text-align:left;}
+.lw-inc-cast-label{font-size:clamp(11px,1.2vw,15px);text-transform:uppercase;letter-spacing:.18em;color:var(--inc-accent);font-weight:800;margin-bottom:6px;}
+.lw-inc-cast{font-size:clamp(16px,2vw,26px);font-weight:600;line-height:1.3;}
+@media (prefers-reduced-motion:reduce){.lw-inc-kicker{animation:none;}#lw-incident-modal,.lw-inc-card{transition:none;}}
+</style>
+<div id="lw-incident-modal" data-tier="real" role="alertdialog" aria-live="assertive" aria-label="Active emergency">
+  <div class="lw-inc-card">
+    <div class="lw-inc-kicker" id="lw-inc-kicker">EMERGENCY ALERT</div>
+    <div class="lw-inc-type" id="lw-inc-type"></div>
+    <div class="lw-inc-timer" id="lw-inc-timer"></div>
+    <div class="lw-inc-msg" id="lw-inc-msg"></div>
+    <div class="lw-inc-by" id="lw-inc-by"></div>
+    <div class="lw-inc-ackwrap" id="lw-inc-ackwrap">
+      <div class="lw-inc-ackcount" id="lw-inc-ackcount"></div>
+      <div class="lw-inc-acktrack"><div class="lw-inc-ackbar" id="lw-inc-ackbar"></div></div>
+    </div>
+    <div class="lw-inc-steps" id="lw-inc-steps"></div>
+    <div class="lw-inc-castwrap" id="lw-inc-castwrap">
+      <div class="lw-inc-cast-label">Latest update</div>
+      <div class="lw-inc-cast" id="lw-inc-cast"></div>
+    </div>
+  </div>
+</div>
+<script>
+/* Bundled with kiosk OS from the BlueBird display modal. Local pages always
+   poll the on-device incident service regardless of the cloud query string. */
+(function(){
+  var POLL_MS=2000;
+  var LOCAL='/legacy-wall/api/active-incident';
+  var modal=document.getElementById('lw-incident-modal');
+  if(!modal) return;
+  var el=function(id){return document.getElementById(id);};
+  var kicker=el('lw-inc-kicker'),type=el('lw-inc-type'),timer=el('lw-inc-timer'),
+      msg=el('lw-inc-msg'),by=el('lw-inc-by'),ackwrap=el('lw-inc-ackwrap'),
+      ackcount=el('lw-inc-ackcount'),ackbar=el('lw-inc-ackbar'),steps=el('lw-inc-steps'),
+      castwrap=el('lw-inc-castwrap'),cast=el('lw-inc-cast');
+  var shown=false,activatedAt=null,timerInt=null,lastSig='';
+
+  function classify(message){
+    var m=(message||'').toUpperCase();
+    if(m.indexOf('LOCKDOWN')>=0) return {t:'LOCKDOWN',steps:['Lock and barricade the door','Move out of sight and stay quiet','Wait for an all-clear from authorities']};
+    if(m.indexOf('EVAC')>=0) return {t:'EVACUATE',steps:['Leave by the nearest safe exit','Move quickly and calmly','Gather at your assembly point']};
+    if(m.indexOf('SHELTER')>=0) return {t:'SHELTER',steps:['Move to your shelter location','Stay away from windows','Await further instruction']};
+    if(m.indexOf('SECURE')>=0) return {t:'SECURE',steps:['Bring everyone indoors','Lock exterior doors; continue inside','Await further instruction']};
+    if(m.indexOf('HOLD')>=0) return {t:'HOLD',steps:['Clear the hallways into the nearest room','Continue activities inside','Await further instruction']};
+    return {t:'EMERGENCY',steps:['Follow your school emergency procedures','Await instructions from staff and authorities']};
+  }
+  function pad(n){return (n<10?'0':'')+n;}
+  function tick(){
+    if(!activatedAt){ timer.textContent=''; return; }
+    var s=Math.max(0,Math.floor((Date.now()-activatedAt)/1000));
+    timer.textContent=pad(Math.floor(s/60))+':'+pad(s%60);
+  }
+  function setText(node,val){ if(val){node.textContent=val;node.style.display='';}else{node.textContent='';node.style.display='none';} }
+  function render(d){
+    var cls=classify(d.message);
+    var tier=d.is_simulation?'demo':(d.is_training?'training':'real');
+    var kick=d.is_simulation?'DEMO MODE':(d.is_training?'TRAINING DRILL':'EMERGENCY ALERT');
+    var sig=tier+'|'+cls.t;
+    if(sig!==lastSig){
+      lastSig=sig;
+      modal.setAttribute('data-tier',tier);
+      kicker.textContent=kick;
+      type.textContent=cls.t;
+      steps.textContent='';
+      cls.steps.forEach(function(step,i){
+        var row=document.createElement('div'); row.className='lw-inc-step';
+        var n=document.createElement('span'); n.className='lw-inc-stepn'; n.textContent=String(i+1);
+        var tx=document.createElement('span'); tx.className='lw-inc-stept'; tx.textContent=step;
+        row.appendChild(n); row.appendChild(tx); steps.appendChild(row);
+      });
+    }
+    setText(msg,d.message);
+    setText(by,d.activated_by_label?('Activated by '+d.activated_by_label):'');
+    var exp=d.expected_user_count||0,ack=d.acknowledgement_count||0;
+    if(exp>0){
+      ackcount.textContent=ack+' / '+exp+' acknowledged';
+      ackbar.style.width=Math.max(0,Math.min(100,d.acknowledgement_percentage||0))+'%';
+      ackwrap.style.display='';
+    }else{ ackwrap.style.display='none'; }
+    var b=(d.broadcasts&&d.broadcasts.length)?d.broadcasts[0]:null;
+    setText(cast,(b&&b.message)?b.message:'');
+    castwrap.style.display=(b&&b.message)?'':'none';
+    activatedAt=d.activated_at?Date.parse(d.activated_at):null;
+    tick();
+  }
+  function show(d){
+    render(d);
+    if(shown) return;
+    shown=true;
+    modal.style.display='flex';
+    void modal.offsetWidth;
+    modal.classList.add('lw-inc-on');
+    if(!timerInt) timerInt=setInterval(tick,1000);
+  }
+  function hide(){
+    if(!shown) return;
+    shown=false; activatedAt=null; lastSig='';
+    modal.classList.remove('lw-inc-on');
+    if(timerInt){ clearInterval(timerInt); timerInt=null; }
+    setTimeout(function(){ if(!shown) modal.style.display='none'; },420);
+  }
+  function poll(){
+    fetch(LOCAL,{cache:'no-store'}).then(function(r){
+      if(!r.ok) throw new Error('status '+r.status);
+      return r.json();
+    }).then(function(d){
+      if(d&&d.active) show(d); else hide();
+    }).catch(function(){ hide(); });
+  }
+  setInterval(poll,POLL_MS);
+  poll();
+}());
+</script>
+<!-- ===== /BlueBird active-incident takeover ===== -->

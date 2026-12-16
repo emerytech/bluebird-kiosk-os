@@ -123,13 +123,13 @@ class SyncClient:
 
     # ── Phase 1: PULL ────────────────────────────────────────────────────────
 
-    def pull_manifest(self) -> Dict[str, Any]:
+    def pull_manifest(self, *, upgrade=False) -> Dict[str, Any]:
         """Pull the manifest and apply its rows to the local cache.
 
         Returns a stats dict: {ok, new_cursor, rows_upserted, rows_deleted}.
         On any HTTP / network failure returns {ok: False, error: <msg>}.
         """
-        since = self.cache.get_cursor() or ""
+        since = "" if upgrade else self.cache.get_cursor() or ""
         url = f"{self.backend}/api/public/kiosk/sync/manifest"
         try:
             resp = self.session.get(
@@ -173,6 +173,11 @@ class SyncClient:
         new_cursor = data.get("cursor_at") or ""
         if not isinstance(new_cursor, str):
             return {"ok": False, "error": "invalid_manifest"}
+        if upgrade and (data.get("ok") is not True or "lw_media" not in snapshots
+                        or not data.get("tenant_id") or any(
+                            row.get("tenant_id") != data["tenant_id"] or not row.get("media_version")
+                            for row in rows_by_table["lw_media"])):
+            return {"ok": False, "error": "upgrade_requires_scoped_snapshot"}
         total_up = 0
         total_del = 0
         for table_name, rows in rows_by_table.items():
@@ -238,12 +243,12 @@ class SyncClient:
         return {"fetched": fetched, "skipped": skipped, "errored": errored}
 
     def _download_media(
-        self, media_id: int, existing: Optional[Dict[str, Any]], variant="image"
+        self, media_id: int, existing: Optional[Dict[str, Any]], variant="image", *, upgrade=False
     ) -> bool:
         with self.budget.writer():
-            return self._download_media_locked(media_id, existing, variant)
+            return self._download_media_locked(media_id, existing, variant, upgrade=upgrade)
 
-    def _download_media_locked(self, media_id, existing, variant):
+    def _download_media_locked(self, media_id, existing, variant, *, upgrade=False):
         if variant not in ("image", "thumb"):
             return False
         url = f"{self.backend}/api/public/kiosk/sync/media/{media_id}"
@@ -259,9 +264,35 @@ class SyncClient:
         temporary = None
         resp = None
         try:
+            headers = {"Accept-Encoding": "identity"}
+            # The original index predates source_version/file_size. Never trust
+            # its ETag. Validate the actual file against the licensed endpoint.
+            legacy = (variant == "image" and existing and existing.get("source_version") is None
+                      and existing.get("file_size") is None and row.get("media_version")
+                      and existing.get("file_path") == str(target))
+            if legacy and not target.is_symlink() and target.is_file():
+                before = target.stat()
+                if 0 < before.st_size <= 64 * 1024 * 1024:
+                    digest = hashlib.sha256()
+                    with target.open("rb") as source:
+                        for block in iter(lambda: source.read(131072), b""):
+                            digest.update(block)
+                    headers["If-None-Match"] = '"' + digest.hexdigest() + '"'
             for attempt in range(2):
-                resp = self.session.get(url, headers={"Accept-Encoding": "identity"},
+                resp = self.session.get(url, headers=headers,
                                         timeout=self.request_timeout, stream=True)
+                if resp.status_code == 304 and "If-None-Match" in headers:
+                    after = target.lstat()
+                    if (resp.headers.get("X-Content-SHA256") == digest.hexdigest()
+                            and resp.headers.get("X-Media-Version") == revision
+                            and resp.headers.get("X-Media-Variant") == "image"
+                            and (before.st_dev, before.st_ino, before.st_size)
+                            == (after.st_dev, after.st_ino, after.st_size)
+                            and before.st_mtime_ns == after.st_mtime_ns
+                            and before.st_ctime_ns == after.st_ctime_ns):
+                        return self.cache.record_media_blob(media_id, str(target),
+                            headers["If-None-Match"], _now_iso(), source_version=revision)
+                    headers = {"Accept-Encoding": "identity"}
                 if resp.status_code != 304:
                     break
                 if hasattr(resp, "close"):
@@ -286,6 +317,10 @@ class SyncClient:
                 return False
             server_version = resp.headers.get("X-Media-Version")
             if row.get("media_version") and server_version and server_version != revision:
+                return False
+            if (upgrade or legacy) and (
+                    server_version != revision or resp.headers.get("X-Media-Variant") != "image"
+                    or not resp.headers.get("X-Content-SHA256")):
                 return False
             declared = resp.headers.get("Content-Length")
             expected = int(declared) if declared is not None else None

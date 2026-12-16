@@ -255,6 +255,10 @@ class KioskLocalCache:
     def valid_media_blob(self, media_id, variant="image"):
         row = self.get_row("lw_media", media_id)
         blob = self.get_media_blob(media_id, variant)
+        return self.checked_blob(row, blob)
+
+    @staticmethod
+    def checked_blob(row, blob):
         if not row or row.get("deleted_at") or row.get("published") in (False, 0) or not blob:
             return None
         if blob.get("source_version") != media_revision(row):
