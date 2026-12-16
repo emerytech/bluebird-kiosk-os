@@ -21,7 +21,8 @@ def prepare(client):
         mid = row["id"]
         if mid not in previous or row.get("published") in (False, 0):
             continue
-        if not cache.valid_media_blob(mid) and not client._download_media(mid, cache.get_media_blob(mid)):
+        if not cache.valid_media_blob(mid) and not client._download_media(
+                mid, cache.get_media_blob(mid), upgrade=True):
             return False
     cache.set_state("legacy_upgrade", "")
     return True

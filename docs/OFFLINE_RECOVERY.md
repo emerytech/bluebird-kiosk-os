@@ -52,3 +52,15 @@ repeat offline. Check independent outputs, time windows, disk pressure and
 the actual Chromium extension. Validate takeover with a local simulated poll
 response only. Keep the production pin and live display assignments unchanged
 until device acceptance and separate approval.
+
+## Media checks during reconnect
+
+A published Beacon layout can outlast an individual library image. Refresh
+checks each referenced cached image against the public media route with a
+one-byte range request. A denial drops it. A temporary failure can reuse the
+old snapshot only within its original lifetime. The kiosk never follows a
+media redirect or sends a license on these public reads.
+
+The kiosk PR workflow runs the control-plane suite in a disposable directory
+with Python network sockets disabled. The virtual browser exercise and the
+physical acceptance steps above are separate from that workflow.

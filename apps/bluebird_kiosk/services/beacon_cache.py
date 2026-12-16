@@ -55,18 +55,28 @@ class Withdrawn(Exception):
     """An authoritative denial is never an offline cache hit."""
 
 
-def read(url, limit):
+def read(url, limit, *, check_only=False):
     # Anonymous public reads only. Do not forward a license, netrc or cookies.
     # The shipped dashed hostname redirects to this canonical origin.
     # Never follow a redirect to a user-controlled host, port or path.
     url = re.sub(r"^https://(?:www\.)?bluebird-?alerts\.com/", "https://bluebirdalerts.com/", url)
+    headers = {"Accept-Encoding": "identity", "Cache-Control": "no-cache",
+               "User-Agent": "Mozilla/5.0 BlueBirdKiosk"}
+    if check_only:
+        # The display endpoint is GET-only. Check the publication gate with
+        # one byte, closing the stream immediately if a proxy ignores Range.
+        headers["Range"] = "bytes=0-0"
     with requests.Session() as session:
         session.trust_env = False
         with session.get(url, stream=True, timeout=(3, 5), allow_redirects=False,
-                         headers={"Accept-Encoding": "identity", "Cache-Control": "no-cache",
-                                  "User-Agent": "Mozilla/5.0 BlueBirdKiosk"}) as r:
+                         headers=headers) as r:
             if r.status_code in (401, 403, 404, 410):
                 raise Withdrawn
+            if check_only:
+                mime = r.headers.get("Content-Type", "").split(";")[0].lower()
+                if r.status_code not in (200, 206) or not mime.startswith("image/"):
+                    raise ValueError("image authorization unavailable")
+                return
             if r.status_code != 200 or r.headers.get("Content-Encoding", "identity") != "identity":
                 raise ValueError("not a complete response")
             size = r.headers.get("Content-Length")
@@ -115,12 +125,13 @@ def desired(schedule, timezone):
 def project(board, prefix, previous=None):
     """Only immutable public school media and inert text. No live feeds or embeds."""
     assets = {}
-    retries = 0
+    attempted = set()
+    unverified = False
     remaining = 10 * MIB
     slug_path = "/" + prefix.split("/", 3)[3]
 
     def image(path):
-        nonlocal remaining, retries
+        nonlocal remaining, unverified
         if not path or not isinstance(path, str):
             return None
         if re.match(r"^https://(?:www\.)?bluebird-?alerts\.com/", path):
@@ -129,21 +140,30 @@ def project(board, prefix, previous=None):
             return None
         token = key(path)
         if token not in assets:
-            if len(assets) >= 24 or remaining <= 0:
+            if len(attempted) >= 24 or token in attempted or remaining <= 0:
                 return None
-            # Public media URLs include an immutable upload token. Reuse
-            # bytes ONLY if referenced by the freshly published board.
-            if previous and token in previous:
-                assets[token] = previous[token]
-                remaining -= len(assets[token]) * 3 // 4
-                return token
-            if retries >= 24:
-                return None
-            retries += 1
+            attempted.add(token)
+            url = prefix + path[len(slug_path):]
+            cached = (previous or {}).get(token)
             try:
-                data = read(prefix + path[len(slug_path):], min(remaining, 5 * MIB))
-            except (ValueError, Withdrawn, requests.RequestException):
+                if cached:
+                    # A publication can still reference a removed library item.
+                    read(url, 1, check_only=True)
+                else:
+                    data = read(url, min(remaining, 5 * MIB))
+            except Withdrawn:
                 return None
+            except (ValueError, requests.RequestException):
+                if not cached:
+                    return None
+                # A transient fault can use the old offline grace period only.
+                unverified = True
+            if cached:
+                remaining -= len(cached.partition(",")[2]) * 3 // 4
+                if remaining < 0:
+                    return None
+                assets[token] = cached
+                return token
             remaining -= len(data)
             if data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB\x60\x82"):
                 mime = "png"
@@ -187,7 +207,7 @@ def project(board, prefix, previous=None):
             pages.append({"items": items, "background": background,
                           "color": color if re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "#091932",
                           "seconds": max(3, min(3600, int(page.get("duration_seconds") or 15)))})
-    return {"pages": pages, "assets": assets}
+    return {"pages": pages, "assets": assets}, unverified
 
 
 class BeaconCache:
@@ -290,16 +310,23 @@ class BeaconCache:
                 path.unlink(missing_ok=True)
                 return ready
             previous = old if old and old["layout"] == layout else {}
-            data = project(board, prefix, previous.get("assets"))
+            data, unverified = project(board, prefix, previous.get("assets"))
             if not data["pages"]:
                 path.unlink(missing_ok=True)
                 return ready
             data.update(scope=scope, layout=layout, schedule=schedule, timezone=zone)
-            data.update(version=key(json.dumps(data, sort_keys=True)), saved=time.time())
+            saved = previous["saved"] if unverified else time.time()
+            data.update(version=key(json.dumps(data, sort_keys=True)), saved=saved)
             if assignments().get(display) == target:
                 if (previous.get("version") != data["version"] or
-                        time.time() - previous["saved"] >= 3600):
-                    self.save(path, data)
+                        saved - previous["saved"] >= 3600):
+                    try:
+                        self.save(path, data)
+                    except (OSError, ValueError):
+                        if previous.get("assets", {}).keys() - data["assets"].keys():
+                            # A full disk must not keep a withdrawn image eligible.
+                            path.unlink(missing_ok=True)
+                        raise
                 return ready
         except Withdrawn:
             path.unlink(missing_ok=True)

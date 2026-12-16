@@ -243,12 +243,12 @@ class SyncClient:
         return {"fetched": fetched, "skipped": skipped, "errored": errored}
 
     def _download_media(
-        self, media_id: int, existing: Optional[Dict[str, Any]], variant="image"
+        self, media_id: int, existing: Optional[Dict[str, Any]], variant="image", *, upgrade=False
     ) -> bool:
         with self.budget.writer():
-            return self._download_media_locked(media_id, existing, variant)
+            return self._download_media_locked(media_id, existing, variant, upgrade=upgrade)
 
-    def _download_media_locked(self, media_id, existing, variant):
+    def _download_media_locked(self, media_id, existing, variant, *, upgrade=False):
         if variant not in ("image", "thumb"):
             return False
         url = f"{self.backend}/api/public/kiosk/sync/media/{media_id}"
@@ -286,7 +286,8 @@ class SyncClient:
                     if (resp.headers.get("X-Content-SHA256") == digest.hexdigest()
                             and resp.headers.get("X-Media-Version") == revision
                             and resp.headers.get("X-Media-Variant") == "image"
-                            and before == after
+                            and (before.st_dev, before.st_ino, before.st_size)
+                            == (after.st_dev, after.st_ino, after.st_size)
                             and before.st_mtime_ns == after.st_mtime_ns
                             and before.st_ctime_ns == after.st_ctime_ns):
                         return self.cache.record_media_blob(media_id, str(target),
@@ -317,8 +318,9 @@ class SyncClient:
             server_version = resp.headers.get("X-Media-Version")
             if row.get("media_version") and server_version and server_version != revision:
                 return False
-            if legacy and (server_version != revision or resp.headers.get("X-Media-Variant") != "image"
-                           or not resp.headers.get("X-Content-SHA256")):
+            if (upgrade or legacy) and (
+                    server_version != revision or resp.headers.get("X-Media-Variant") != "image"
+                    or not resp.headers.get("X-Content-SHA256")):
                 return False
             declared = resp.headers.get("Content-Length")
             expected = int(declared) if declared is not None else None
