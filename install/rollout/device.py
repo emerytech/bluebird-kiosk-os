@@ -1,0 +1,119 @@
+"""Linux adapter. All school-facing reads and candidate imports are unprivileged."""
+import http.client
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from controller import ROOT, require, run, write
+
+SYNC = "bluebird-kiosk-sync.service"
+ADMIN = "bluebird-admin.service"
+BIN = Path("/opt/bluebird-kiosk/bin")
+DATA = Path("/var/lib/bluebird-kiosk")
+
+
+def kiosk(*args, timeout=15):
+    return subprocess.check_output(
+        ["/usr/sbin/runuser", "-u", "bluebird-kiosk", "--", "/usr/bin/env", "-i",
+         "PATH=/usr/bin:/bin", *map(str, args)], cwd="/", timeout=timeout,
+        stderr=subprocess.DEVNULL, text=True)
+
+
+def unit(verb, *names):
+    subprocess.run(["/usr/bin/systemctl", verb, *names], check=True, timeout=45)
+
+
+def health():
+    conn = http.client.HTTPConnection("127.0.0.1", 7311, timeout=2)
+    try:
+        conn.request("GET", "/_health")
+        response = conn.getresponse()
+        return json.loads(response.read(4096)) if response.status == 200 else {}
+    finally:
+        conn.close()
+
+
+class Device:
+    def identity(self):
+        return kiosk("/usr/bin/python3", "-I", BIN / "rollout-check.py", "identity").strip()
+
+    def selected(self, policy):
+        return self.identity() == policy["device_sha256"]
+
+    def safe(self):
+        try:
+            return kiosk("/usr/bin/python3", "-I", BIN / "rollout-check.py", "quiet").strip() == "quiet"
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def preview(self, dest):
+        kiosk("/bin/bash", "-n", dest / "launcher")
+        kiosk("/usr/bin/python3", "-I", "-B", BIN / "rollout-check.py", "preview", dest, timeout=45)
+        require(health().get("status") == "ok", "current server unavailable")
+        unit("is-active", SYNC)
+
+    def pause_sync(self):
+        unit("stop", SYNC)
+
+    def prepare(self, dest):
+        if (DATA / "cache.db").exists():
+            kiosk("PYTHONPATH=" + str(dest), "/usr/bin/python3", "-B", "-m",
+                  "bluebird_kiosk.services.upgrade_cache", timeout=360)
+
+    def resume_sync(self):
+        unit("start", SYNC)
+
+    def restart(self):
+        unit("restart", ADMIN, SYNC)
+
+    def healthy(self, slot):
+        good = 0
+        for _ in range(20):
+            time.sleep(1)
+            try:
+                data = health()
+                if data.get("status") != "ok" or (slot != "baseline" and data.get("runtime") != slot):
+                    good = 0
+                    continue
+                unit("is-active", SYNC)
+                pair = tuple(subprocess.check_output(
+                    ["/usr/bin/systemctl", "show", "-p", "MainPID", "--value", name],
+                    text=True, timeout=3).strip() for name in (ADMIN, SYNC))
+                if "0" in pair or "" in pair:
+                    good = 0
+                    continue
+                if good and last != pair:
+                    good = 0
+                last = pair
+                good += 1
+                if good >= 3:
+                    return True
+            except (OSError, subprocess.SubprocessError, ValueError, http.client.HTTPException):
+                good = 0
+        return False
+
+
+def main():
+    os.umask(0o022)
+    try:
+        phase = run(ROOT, Device())
+        return int(phase in ("retry", "recovery_pending", "rolled_back"))
+    except BlockingIOError:
+        return 0
+    except Exception as exc:
+        # Never log policy URL, subprocess arguments, license or response body.
+        print("Update stopped:", type(exc).__name__, file=sys.stderr)
+        if (ROOT / "transaction.json").exists():
+            phase = "recovery_pending"
+        else:
+            phase = "failed"
+        write(ROOT / "status.json", dict(phase=phase, at=int(time.time()),
+                                        installed=os.readlink(ROOT / "current")))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

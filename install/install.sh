@@ -75,6 +75,7 @@ die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 [[ -d "$KIOSK_OS/apps/bluebird_kiosk" ]] || die "missing apps/bluebird_kiosk — repo layout wrong?"
 [[ -d "$LIVE_BUILD_INC" ]] || die "missing $LIVE_BUILD_INC — repo layout wrong?"
 
+[[ ! -e /opt/bluebird-rollout/current ]] || die "Rollout managed. Use the staged updater for an enrolled kiosk."
 # Distro check.
 if ! grep -qE 'ID=(debian|ubuntu)' /etc/os-release; then
   die "this script only supports Debian 12+ / Ubuntu 24.04+ — refusing to run on $(grep ^PRETTY_NAME /etc/os-release)"
@@ -354,6 +355,7 @@ log "installing kiosk launcher scripts"
 install -d /opt/bluebird-kiosk/bin
 install -m 0755 "$LIVE_BUILD_INC"/opt/bluebird-kiosk/bin/* /opt/bluebird-kiosk/bin/
 
+bash "$KIOSK_OS/install/rollout/bridge.sh" --fresh-install
 log "installing managed Chromium policy"
 # Belt-and-suspenders for the --disable-features= flags in
 # launch-kiosk-chromium: the policy file applies even if the user-data
@@ -474,7 +476,7 @@ Unattended-Upgrade::Origins-Pattern {
 # run fine for days after the update and only broke on its first reboot.
 #
 # Security updates still INSTALL on schedule; they just apply on the next operator-initiated
-# reboot (fleet console "Reboot", or bluebird-update). /var/run/reboot-required still gets
+# reboot (fleet console "Reboot", or planned maintenance). /var/run/reboot-required still gets
 # written, and the heartbeat surfaces it, so a pending-reboot kiosk is visible rather than
 # silently self-rebooting overnight.
 Unattended-Upgrade::Automatic-Reboot "false";
@@ -517,18 +519,12 @@ systemctl enable bluebird-admin.service
 systemctl enable bluebird-gesture.service
 systemctl enable bluebird-heartbeat.service
 systemctl enable bluebird-kiosk-sync.service
-# Periodic auto-update check (every 6h, jittered 0-15min). The service it
-# fires (bluebird-update.service) is itself NOT enabled — only triggered
-# on demand by the timer or by the admin overlay's "Check for updates"
-# button. Both paths go through bluebird-update which only runs install
-# if the remote version differs from /etc/bluebird/kiosk-os.version, so
-# the typical 6h tick is a cheap no-op.
+# A timer tick without a root-owned release policy stays on the baseline.
 systemctl enable bluebird-update.timer
 
 # Restart the long-running Python services whose CODE this run just replaced.
 #
-# `systemctl enable` is a no-op on an already-enabled unit, so on an UPDATE (bluebird-update
-# re-runs this script) the new code sat on disk while the OLD process kept running. That is
+# `systemctl enable` is a no-op on an already-enabled unit, so on a full reinstall the new code sat on disk while the OLD process kept running. That is
 # not cosmetic: the heartbeat holds the remote-command executor map, so a freshly shipped
 # command came back "unknown command" until the box happened to reboot. Field-confirmed
 # 2026-08-07 — set_display_mode shipped, the kiosk reported it unknown, and the heartbeat

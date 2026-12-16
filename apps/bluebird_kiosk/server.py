@@ -254,7 +254,7 @@ def create_app() -> FastAPI:
     async def health(request: Request) -> JSONResponse:
         last = getattr(request.app.state, "last_page_activity", None)
         idle = int(time.monotonic() - last) if last is not None else None
-        return JSONResponse({"status": "ok", "page_idle_sec": idle})
+        return JSONResponse({"status": "ok", "page_idle_sec": idle, "runtime": HERE.parent.name})
 
     @app.get("/")
     async def root(request: Request):
@@ -1060,7 +1060,8 @@ def create_app() -> FastAPI:
     @app.get("/admin/system/update-status", dependencies=[Depends(require_admin)])
     async def admin_update_status(lines: int = 80):
         """Current state of bluebird-update.service + recent journal output."""
-        return JSONResponse(system.update_status(lines))
+        return JSONResponse({**system.update_status(lines), "rollout": system.rollout_status()},
+                            headers={"Cache-Control": "no-store"})
 
     @app.post("/admin/system/change-pin", dependencies=[Depends(require_admin)])
     async def admin_change_pin(body: ChangePinBody):
