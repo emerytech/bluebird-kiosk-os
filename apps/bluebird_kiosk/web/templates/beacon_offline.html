@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Beacon Board</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>
+    body { margin:0; background:#000; color:white; font:500 3vw/1.2 system-ui,sans-serif }
+    main { position:fixed; inset:0; display:grid; place-items:center; overflow:hidden;
+           background:#091932 center/cover; text-align:center }
+    section { position:absolute; display:flex; flex-direction:column; align-items:center;
+              justify-content:center; overflow:hidden; white-space:pre-wrap; overflow-wrap:anywhere }
+    section img { width:100%; height:100%; object-fit:contain }
+    h1 { margin:0 0 .5em; font-size:1.25em }
+    p { margin:0; max-width:96% }
+    #waiting { font-size:2vw; color:#c8daf5 }
+  </style>
+</head>
+<body>
+  <main><p id="waiting">Beacon Board · Connecting…</p></main>
+  {% include 'local_incident.html' %}
+  <script src="/static/beacon_offline.js"></script>
+</body>
+</html>

@@ -65,10 +65,9 @@ except Exception:
 done
 
 # URL selection. Beacon signage (a kiosk bound to a Beacon display) takes
-# precedence: commit to the cloud signage URL — there is no local signage
-# renderer yet, so if WAN is down Chromium simply retries and the page loads
-# when it returns. Otherwise probe the Legacy Wall cloud URL and, if reachable,
-# use it for visual parity; else fall back to the local renderer. The operator
+# precedence. Assigned Beacon screens start through the local recovery
+# page below, which hands off to the armed cloud target when reachable.
+# Otherwise prefer cloud Legacy Wall with a local slideshow fallback. The operator
 # KIOSK_URL override (below) still wins over both.
 URL="$LOCAL_URL"
 if [[ "$DISPLAY_MODE" == "visitor" && -n "$VISITOR_URL" ]]; then
@@ -155,6 +154,25 @@ if { { [[ -n "$CLOUD_URL" ]] && [[ "$URL" == "$CLOUD_URL" ]]; } \
     URL="${URL}&kiosk_cache=1"
   else
     URL="${URL}?kiosk_cache=1"
+  fi
+fi
+
+# Resolve only a known signage assignment. Invalid, custom, cast and visitor
+# URLs keep their existing behavior. The loopback service rechecks the binding.
+if [[ -z "${KIOSK_URL:-}" && "${KIOSK_OUTPUT_CAST:-}" != 1 ]] &&
+   { [[ "$KIOSK_OUTPUT_ARM" == 1 ]] || [[ "$DISPLAY_MODE" == signage && -n "$SIGNAGE_URL" ]]; }; then
+  display_key=$(printf '%s' "$URL" | /usr/bin/python3 -c '
+import hashlib, sys
+print(hashlib.sha256(sys.stdin.read().removesuffix("?kiosk_cache=1").encode()).hexdigest())')
+  fallback="http://127.0.0.1:$ADMIN_PORT/beacon-offline/$display_key"
+  if /usr/bin/python3 -c '
+import sys, urllib.request
+try:
+    with urllib.request.urlopen(sys.argv[1], timeout=3) as response:
+        sys.exit(0 if response.status == 200 else 1)
+except Exception:
+    sys.exit(1)' "$fallback"; then
+    URL="$fallback?kiosk_cache=1"
   fi
 fi
 

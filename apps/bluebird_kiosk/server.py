@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import logging
 import secrets
+import threading
 import time
 from pathlib import Path
 from typing import Dict, Optional
@@ -28,6 +29,7 @@ from pydantic import BaseModel, Field
 
 from . import __version__, config
 from .services import display, nmcli_wrapper, pin, system
+from .services.beacon_cache import BeaconCache, assignments
 from .services.incident_poller import IncidentPoller
 from .services.print_agent import PrintAgent
 from .services.local_cache import KioskLocalCache
@@ -382,6 +384,33 @@ def create_app() -> FastAPI:
         config.mark_configured()
         return JSONResponse({"ok": True})
 
+    # Offline Beacon boot. Only locally configured signage targets are
+    # allowed. Never accept a caller-supplied URL, HTML, or school identifier.
+    beacon = app.state.beacon_cache = BeaconCache(Path(LOCAL_CACHE_DB).parent / "beacon")
+    private = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer",
+               "X-Frame-Options": "DENY", "Cross-Origin-Resource-Policy": "same-origin"}
+
+    @app.get("/beacon-offline/{display}")
+    def offline_board(request: Request, display: str):
+        if display not in assignments():
+            raise HTTPException(404)
+        return templates.TemplateResponse("beacon_offline.html", {"request": request}, headers=private)
+
+    @app.get("/beacon-offline/{display}/snapshot")
+    def offline_snapshot(display: str, version: str = ""):
+        return JSONResponse(beacon.snapshot(display, version), headers=private)
+
+    @app.get("/beacon-offline/{display}/reconnect")
+    def offline_reconnect(request: Request, display: str):
+        if request.headers.get("X-BlueBird-Display") != "1":
+            raise HTTPException(403)
+        if request.app.state.incident_poller.current().get("active"):
+            return JSONResponse({}, headers=private)
+        target = beacon.probe(display)
+        if request.app.state.incident_poller.current().get("active") or display not in assignments():
+            target = None
+        return JSONResponse({"target": target}, headers=private)
+
     # ── Local Legacy Wall renderer ───────────────────────────────────────────
     # v0: reads from KioskLocalCache (synced by bluebird-kiosk-sync.service)
     # and serves a minimal fullscreen slideshow. Chromium is pointed here in
@@ -401,7 +430,7 @@ def create_app() -> FastAPI:
         )
 
     @app.get("/legacy-wall/api/media")
-    async def legacy_wall_api_media(request: Request):
+    def legacy_wall_api_media(request: Request):
         cache: KioskLocalCache = request.app.state.local_cache
         media = collect_slideshow_media(cache)
         return JSONResponse({"media": media, "count": len(media)})
@@ -419,11 +448,12 @@ def create_app() -> FastAPI:
         return JSONResponse(poller.current())
 
     @app.get("/legacy-wall/media/{media_id}")
-    async def legacy_wall_media_blob(request: Request, media_id: int):
+    def legacy_wall_media_blob(request: Request, media_id: int):
         cache: KioskLocalCache = request.app.state.local_cache
-        file_path = resolve_media_file_path(cache, int(media_id))
+        variant = "thumb" if request.query_params.get("preview") == "1" else "image"
+        file_path = resolve_media_file_path(cache, int(media_id), variant)
         version = request.query_params.get("v")
-        blob = cache.get_media_blob(int(media_id))
+        blob = cache.get_media_blob(int(media_id), variant)
         if version and (not blob or blob.get("source_version") != version):
             file_path = None
         if not file_path or not os.path.isfile(file_path):
@@ -1070,6 +1100,7 @@ def main() -> int:
     # Start the background cloud poll only now (real run) — never at import time.
     app.state.incident_poller.start()
     app.state.print_agent.start()
+    threading.Thread(target=app.state.beacon_cache.run, name="beacon-cache", daemon=True).start()
     uvicorn.run(app, host=args.bind, port=args.port, log_level="info")
     return 0
 
