@@ -61,6 +61,20 @@ def in_window(p, now):
     return start <= clock < end if start < end else clock >= start or clock < end
 
 
+# Reserve time for two service restarts, readiness checks and a new
+# incident check. Recovery itself can use the remainder of the window.
+RECOVERY_MARGIN = 300
+
+
+def can_start(p, now):
+    if now + RECOVERY_MARGIN >= p["expires"]:
+        return False
+    # Check each minute boundary, including overnight and DST transitions.
+    minute = int(now // 60) * 60
+    return all(in_window(p, minute + offset)
+               for offset in range(0, RECOVERY_MARGIN + 1, 60))
+
+
 def flush(path):
     fd = os.open(path, os.O_RDONLY)
     try:
@@ -223,8 +237,8 @@ def transaction(root, system, read_policy, download, now):
         return status("staged")
 
     def eligible():
-        return (in_window(p, now()) and system.selected(p) and system.safe()
-                and read_policy() == p and now() < p["expires"] and in_window(p, now()))
+        return (can_start(p, now()) and system.selected(p) and system.safe()
+                and read_policy() == p and can_start(p, now()))
 
     if not eligible():
         return status("deferred")

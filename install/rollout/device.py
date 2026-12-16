@@ -71,14 +71,16 @@ class Device:
 
     def healthy(self, slot):
         good = 0
-        for _ in range(20):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
             time.sleep(1)
             try:
                 data = health()
                 if data.get("status") != "ok" or (slot != "baseline" and data.get("runtime") != slot):
                     good = 0
                     continue
-                unit("is-active", SYNC)
+                subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", SYNC],
+                               check=True, timeout=3)
                 pair = tuple(subprocess.check_output(
                     ["/usr/bin/systemctl", "show", "-p", "MainPID", "--value", name],
                     text=True, timeout=3).strip() for name in (ADMIN, SYNC))
@@ -90,7 +92,7 @@ class Device:
                 last = pair
                 good += 1
                 if good >= 3:
-                    return True
+                    return time.monotonic() < deadline
             except (OSError, subprocess.SubprocessError, ValueError, http.client.HTTPException):
                 good = 0
         return False

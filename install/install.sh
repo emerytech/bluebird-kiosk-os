@@ -11,9 +11,7 @@
 #   --lockdown       OPT IN to the full harden: VT switching disabled, extra
 #                    TTYs masked, root locked, ssh disabled. Use for kiosks
 #                    deployed in public/hallway spaces where you don't want
-#                    a student finding a shell. Re-run without --lockdown to
-#                    lift the harden later (root stays locked — set the root
-#                    password by hand if you need it).
+#                    a student finding a shell. Choose before provisioning.
 #   --keep-ssh       When combined with --lockdown, keep the SSH server
 #                    enabled (full harden minus the ssh-disable step). No
 #                    effect without --lockdown — ssh is on by default.
@@ -765,8 +763,7 @@ echo "     Walk through: WiFi (or skip for Ethernet) → school slug → 6-digit
 echo "  3. After firstboot, the kiosk lands at the configured Legacy Wall URL."
 echo
 echo "Recovery:"
-echo "  - Re-run this script without --lockdown to lift the harden for diagnostics."
-echo "  - Re-run with --lockdown --keep-ssh for a hardened kiosk that still allows ssh/scp."
+echo "  - For existing devices follow docs/STAGED_UPDATES.md."
 echo "  - PIN-gated terminal at the kiosk: Ctrl+Alt+T (enter the admin PIN)."
 echo "  - Wipe & restart firstboot:  sudo rm /etc/bluebird/configured /etc/bluebird/admin.pin && sudo reboot"
 echo

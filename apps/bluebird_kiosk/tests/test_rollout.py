@@ -331,3 +331,39 @@ def test_legacy_bootstrap_refuses_configured_devices_before_side_effects():
     bridge = (TOOLS / "bridge.sh").read_text()
     assert "systemctl restart" not in bridge
     assert "systemctl reboot" not in bridge
+
+
+@pytest.mark.parametrize("when", ["before", "after_cache"])
+def test_switch_needs_rollback_time(k, when):
+    # The clock still reads inside the window, but there is no recovery margin.
+    if when == "before":
+        k.clock += 1799
+    else:
+        k.prepare = lambda dest: setattr(k, "clock", NOW + 1799)
+    assert k.run() == "deferred"
+    assert k.active == "baseline"
+    assert k.calls[-1] == ("download" if when == "before" else "resume")
+    assert not (k.path / "transaction.json").exists()
+
+
+def test_short_expiry_never_starts_switch(k):
+    k.p["expires"] = k.clock + 15
+    assert k.run() == "deferred"
+    assert k.calls == ["download"] and k.active == "baseline"
+
+
+def test_short_closed_interval_inside_margin(k):
+    k.p.update(start="01:32", end="01:31")
+    assert k.run() == "deferred" and k.active == "baseline"
+
+
+def test_health_wait_has_wall_clock_limit(monkeypatch):
+    elapsed = [0]
+    def stall():
+        elapsed[0] += 9
+        return {}
+    monkeypatch.setattr(device.time, "monotonic", lambda: elapsed[0])
+    monkeypatch.setattr(device.time, "sleep", lambda _: None)
+    monkeypatch.setattr(device, "health", stall)
+    assert not device.Device().healthy("baseline")
+    assert elapsed[0] <= 36
