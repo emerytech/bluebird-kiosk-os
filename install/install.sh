@@ -29,7 +29,7 @@
 # root unlocked, all sshd defaults. Optimized for development + operator
 # access. Add --lockdown for the production-hardening pass.
 #
-# Idempotent: safe to re-run. Each step checks state before acting.
+# Fresh installations only. See docs/STAGED_UPDATES.md for existing devices.
 
 set -euo pipefail
 
@@ -75,7 +75,10 @@ die()  { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 [[ -d "$KIOSK_OS/apps/bluebird_kiosk" ]] || die "missing apps/bluebird_kiosk — repo layout wrong?"
 [[ -d "$LIVE_BUILD_INC" ]] || die "missing $LIVE_BUILD_INC — repo layout wrong?"
 
-[[ ! -e /opt/bluebird-rollout/current ]] || die "Rollout managed. Use the staged updater for an enrolled kiosk."
+# Older clients invoke this automatically on a version mismatch. Refuse
+# before apt, service restarts or any change to their installed files.
+[[ ! -e /etc/bluebird/configured && ! -e /opt/bluebird-rollout/current ]] ||
+  die "Existing kiosk. Use the supervised rollout bridge and staged updater."
 # Distro check.
 if ! grep -qE 'ID=(debian|ubuntu)' /etc/os-release; then
   die "this script only supports Debian 12+ / Ubuntu 24.04+ — refusing to run on $(grep ^PRETTY_NAME /etc/os-release)"
@@ -720,8 +723,7 @@ fi
 
 # ── Record installed version ─────────────────────────────────────────────────
 # Stamp /etc/bluebird/kiosk-os.version with whatever the server currently
-# advertises so the first auto-update tick is a no-op. Failure here is
-# non-fatal (auto-update will re-detect on next tick and just self-heal).
+# advertises for legacy reporting. This stamp never authorizes an app update.
 # Source the kiosk.conf inside a subshell so we don't pollute this script's
 # env. The file is plain KEY=value (no quotes), so no stripping is needed.
 BACKEND_FOR_VERSION="$(
@@ -749,7 +751,7 @@ if [[ -n "$RECORDED_VERSION" ]]; then
   printf '%s\n' "$RECORDED_VERSION" > /etc/bluebird/kiosk-os.version
   log "  installed version: $RECORDED_VERSION"
 else
-  warn "  could not fetch version from server — auto-update will reconcile on first tick"
+  warn "  could not fetch version from server — legacy OS stamp unavailable"
 fi
 
 # ── Done ─────────────────────────────────────────────────────────────────────

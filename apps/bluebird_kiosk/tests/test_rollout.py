@@ -299,3 +299,35 @@ def test_adapter_does_not_restart_chromium_or_the_session(monkeypatch):
     monkeypatch.setattr(device, "unit", lambda *args: actions.append(args))
     device.Device().restart()
     assert actions == [("restart", "bluebird-admin.service", "bluebird-kiosk-sync.service")]
+
+
+@pytest.mark.parametrize(("outputs", "ok"), [
+    ([], False), ([{}], False), ([{"dpms": False}, {"power": False}], True),
+    ([{"power": False}, {"power": True}], False),
+    ([{"power": False, "dpms": True}], False), ([{"power": 0}], False),
+])
+def test_all_outputs_must_confirm_sleep(outputs, ok):
+    check = runpy.run_path(str(TOOLS / "rollout-check.py"))
+    assert check["all_asleep"](outputs) is ok
+
+
+def test_recovery_observes_original_window_even_if_policy_removed(k):
+    restart = k.restart
+    k.restart = lambda: sys.exit(2)
+    with pytest.raises(SystemExit):
+        k.run()
+    k.restart = restart
+    k.clock = NOW + 3600
+    k.p = None
+    assert k.run() == "recovery_pending"
+    k.clock = NOW + 86400
+    assert k.run() == "rolled_back"
+
+
+def test_legacy_bootstrap_refuses_configured_devices_before_side_effects():
+    installer = (REPO / "install/install.sh").read_text()
+    gate = installer.index("! -e /etc/bluebird/configured")
+    assert gate < installer.index("apt-get update") < installer.index("systemctl restart")
+    bridge = (TOOLS / "bridge.sh").read_text()
+    assert "systemctl restart" not in bridge
+    assert "systemctl reboot" not in bridge

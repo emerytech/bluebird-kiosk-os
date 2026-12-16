@@ -188,7 +188,7 @@ def transaction(root, system, read_policy, download, now):
             journal.unlink()
             flush(root)
             return status("retry")
-        if not system.safe():
+        if not (in_window(saved, now()) and system.safe() and in_window(saved, now())):
             return status("recovery_pending")
         saved["step"] = "restoring"
         write(journal, saved)
@@ -248,7 +248,8 @@ def transaction(root, system, read_policy, download, now):
     if not eligible():
         return status("deferred")
     previous = active
-    write(journal, dict(previous=previous, target=target, step="preparing"))
+    write(journal, dict(previous=previous, target=target, step="preparing",
+                        zone=p["zone"], start=p["start"], end=p["end"]))
     try:
         system.pause_sync()
         system.prepare(dest)

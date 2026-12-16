@@ -18,6 +18,18 @@ def read_fresh(path):
     return json.loads(path.read_text())
 
 
+def all_asleep(outputs):
+    if not isinstance(outputs, list) or not outputs:
+        return False
+    for output in outputs:
+        if not isinstance(output, dict):
+            return False
+        flags = [output[key] for key in ("power", "dpms") if key in output]
+        if not flags or any(flag is not False for flag in flags):
+            return False
+    return True
+
+
 def asleep():
     power = read_fresh(DATA / "power_state.json")
     applied = power.get("applied", {})
@@ -33,7 +45,7 @@ def asleep():
         return False
     outputs = json.loads(subprocess.check_output(
         ["/usr/bin/swaymsg", "-s", str(sockets[0]), "-r", "-t", "get_outputs"], timeout=3))
-    return bool(outputs) and all(o.get("power", o.get("dpms")) is False for o in outputs)
+    return all_asleep(outputs)
 
 
 def quiet(config):

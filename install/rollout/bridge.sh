@@ -10,7 +10,9 @@ slots=/opt/bluebird-rollout
 [[ -d "$base/src/bluebird_kiosk" && -x "$base/bin/launch-kiosk-chromium" ]]
 [[ ! -e /etc/bluebird-rollout.json && ! -e "$slots/transaction.json" ]] ||
   { echo 'Existing rollout policy or unfinished transaction. Stop for review.' >&2; exit 1; }
-if [[ "${1:-}" != --fresh-install ]]; then
+if [[ "${1:-}" == --fresh-install ]]; then
+  [[ ! -e /etc/bluebird/configured ]] || exit 2
+else
   [[ "${1:-}" == --maintenance ]] || exit 2
   # Enroll only while the panel is scheduled off and the cloud confirms all clear.
   probe=$(mktemp /opt/bluebird-probe-XXXXXXXX)
@@ -33,12 +35,16 @@ fi
 install -m 0644 "$here"/{controller,device,rollout-check}.py "$base/bin/"
 install -m 0755 "$here/run-slot" "$inc/opt/bluebird-kiosk/bin/bluebird-update" "$base/bin/"
 install -m 0644 "$inc"/etc/systemd/system/bluebird-update.{timer,service} /etc/systemd/system/
-for service in bluebird-admin bluebird-kiosk-sync; do
+# A running heartbeat is left alone. It picks up status reporting at its
+# next natural service start, without an extra command or heartbeat.
+for service in bluebird-admin bluebird-kiosk-sync bluebird-heartbeat; do
   dir="/etc/systemd/system/$service.service.d"
   install -d -m 0755 "$dir"
   args='bluebird_kiosk.services.sync_client'
   if [[ $service == bluebird-admin ]]; then
     args='bluebird_kiosk.server --bind 127.0.0.1 --port 7311'
+  elif [[ $service == bluebird-heartbeat ]]; then
+    args='bluebird_kiosk.services.heartbeat'
   fi
   printf '[Service]\nExecStart=\nExecStart=%s/bin/run-slot %s\n' "$base" "$args" > "$dir/90-rollout.conf"
 done

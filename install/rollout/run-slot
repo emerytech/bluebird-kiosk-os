@@ -2,7 +2,7 @@
 # Resolve once so lazy imports in a running server never mix two releases.
 set -eu
 case "$1" in
-  bluebird_kiosk.server|bluebird_kiosk.services.sync_client) ;;
+  bluebird_kiosk.server|bluebird_kiosk.services.sync_client|bluebird_kiosk.services.heartbeat) ;;
   *) exit 1 ;;
 esac
 export PYTHONPATH="$(readlink -e /opt/bluebird-rollout/current)"
