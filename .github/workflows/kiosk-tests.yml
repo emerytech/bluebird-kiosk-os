@@ -21,6 +21,9 @@ jobs:
       - name: Check launch scripts and recovery views
         run: |
           bash -n install/install.sh
+          bash -n install/rollout/bridge.sh
+          sh -n install/rollout/run-slot
+          node --check apps/bluebird_kiosk/web/static/admin.js
           bash -n build/live-build/config/includes.chroot/opt/bluebird-kiosk/bin/launch-kiosk-chromium
           node --check apps/bluebird_kiosk/web/static/legacy_wall.js
           node --check apps/bluebird_kiosk/web/static/beacon_offline.js

@@ -132,6 +132,24 @@ def _read_cache_size_mb() -> Optional[int]:
     return int(total // (1024 * 1024))
 
 
+def _app_version():
+    """Use the existing short fleet field without changing the OS version stamp."""
+    from .system import rollout_status
+    record = rollout_status()
+    phase = record.get("phase")
+    if phase not in {"held", "downloading", "staged", "checking", "deferred", "installed",
+                     "quarantined", "rolled_back", "recovery_pending", "failed", "retry"}:
+        return __version__
+    installed = record.get("installed")
+    version = installed[:10] if isinstance(installed, str) and re.fullmatch(
+        "[a-f0-9]{64}", installed) else __version__
+    target = record.get("target")
+    suffix = ""
+    if target != installed and isinstance(target, str) and re.fullmatch("[a-f0-9]{64}", target):
+        suffix = " " + target[:10]
+    return f"{version} ({phase}{suffix})"
+
+
 def _read_kiosk_os_version() -> Optional[str]:
     try:
         return Path("/etc/bluebird/kiosk-os.version").read_text(
@@ -325,9 +343,7 @@ def _cmd_force_sync() -> Tuple[bool, str]:
 
 
 def _cmd_check_update() -> Tuple[bool, str]:
-    # --no-block: the update can take minutes (apt churn); don't hold the
-    # heartbeat loop hostage. The operator watches kiosk_os_version flip
-    # on subsequent heartbeats.
+    # Manual checks follow the same local rollout policy as timer ticks.
     return _run_systemctl(["start", "--no-block", "bluebird-update.service"])
 
 
@@ -772,7 +788,7 @@ def send_once() -> bool:
         "slug": slug,
         "device_id": device_id,
         "os_version": _read_os_version(),
-        "kiosk_version": __version__,
+        "kiosk_version": _app_version(),
         "hostname": socket.gethostname(),
         "uptime_sec": _read_uptime(),
         "display_scheduled_off": _read_display_scheduled_off(),

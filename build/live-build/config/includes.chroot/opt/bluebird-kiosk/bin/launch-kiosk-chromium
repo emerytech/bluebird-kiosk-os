@@ -195,12 +195,6 @@ DEFAULT_UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Geck
 #
 # `--allow-running-insecure-content` (already set below) is what lets
 # the HTTPS cloud page load HTTP localhost images via the redirect.
-CACHE_EXT_DIR=/opt/bluebird-kiosk/share/cache-ext
-EXT_FLAG=""
-if [[ -f "${CACHE_EXT_DIR}/manifest.json" ]]; then
-  EXT_FLAG="--load-extension=${CACHE_EXT_DIR}"
-fi
-
 # NOTE: `--incognito` was REMOVED 2026-06-04.
 #
 # Chromium silently disables --load-extension when --incognito is also
@@ -224,6 +218,20 @@ fi
 KIOSK_PROFILE_DIR="${KIOSK_PROFILE_OVERRIDE:-/var/lib/bluebird-kiosk/kiosk-chromium}"
 rm -rf "$KIOSK_PROFILE_DIR" 2>/dev/null || true
 mkdir -p "$KIOSK_PROFILE_DIR/Default"
+
+# Each launch snapshots one immutable slot. Chromium compiles its rules into
+# a disposable private copy, never into the root-owned verified package.
+source_dir="$(dirname "$(readlink -f "$0")")/bluebird_kiosk_cache_ext"
+CACHE_EXT_DIR=/opt/bluebird-kiosk/share/cache-ext
+if [[ -d "$source_dir" ]]; then
+  CACHE_EXT_DIR="$KIOSK_PROFILE_DIR/cache-ext"
+  mkdir -p "$CACHE_EXT_DIR"
+  cp "$source_dir"/{manifest,rules}.json "$CACHE_EXT_DIR/"
+fi
+EXT_FLAG=""
+if [[ -f "$CACHE_EXT_DIR/manifest.json" ]]; then
+  EXT_FLAG="--load-extension=$CACHE_EXT_DIR"
+fi
 
 # Pre-seed Preferences with extensions.ui.developer_mode = true.
 # Chromium 137+ silently rejects --load-extension when developer mode

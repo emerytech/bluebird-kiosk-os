@@ -159,6 +159,7 @@ function setTab(name) {
   if (name === 'display') loadDisplay();
   if (name === 'console') consoleLoad();
   if (name === 'kiosk') loadKiosk();
+  if (name === 'system') pollUpdateStatus();
 }
 
 // Old login() / btn-login / login-pin removed — the shuffled keypad
@@ -595,120 +596,54 @@ async function factoryReset() {
 
 // ── Software updates ────────────────────────────────────────────────────────
 //
-// "Check for updates" kicks the bluebird-update.service oneshot and then
-// polls /admin/system/update-status every 2s. When the unit goes back to
-// inactive (or failed), we stop polling and offer a reboot.
-
 let _updatePollTimer = null;
-
-function setUpdateState(label) {
-  const el = document.getElementById('update-state');
-  if (el) el.textContent = label || '';
-}
+const updateLabels = {
+  held: 'No release authorized for this kiosk',
+  retry: 'Preparation stopped · previous application retained',
+  staged: 'Downloaded and verified · awaiting approval',
+  downloading: 'Verifying package', checking: 'Checking readiness',
+  deferred: 'Waiting for safe maintenance conditions',
+  installed: 'Application active', rolled_back: 'Previous version restored',
+  quarantined: 'Failed package blocked', failed: 'Update failed',
+  recovery_pending: 'Recovery pending · operator review needed',
+};
 
 async function checkForUpdates() {
-  if (_updatePollTimer) return;  // an update is already running
   const btn = document.getElementById('btn-sys-update');
-  const confirmEl = document.getElementById('update-confirm');
-  const notesEl = document.getElementById('update-notes');
   btn.disabled = true;
-  setUpdateState('checking…');
-
-  let notes = '', err = '', cur = '', avail = '';
   try {
-    const r = await api('/admin/system/release-notes');
-    const body = await r.json().catch(() => ({}));
-    cur = body.current_version || '';
-    avail = body.available_version || '';
-    if (body.ok) notes = body.notes || '';
-    else err = body.error || 'could not reach the BlueBird server';
-  } catch (e) {
-    err = String(e);
-  }
-
-  btn.disabled = false;
-  setUpdateState('');
-
-  const vEl = document.getElementById('update-versions');
-  if (vEl) {
-    if (cur && avail && cur === avail) {
-      vEl.textContent = 'Already on the latest version (' + avail.slice(0, 8) + ').';
-    } else if (cur && avail) {
-      vEl.textContent = 'Installed ' + cur.slice(0, 8) + ' \u2192 updating to ' + avail.slice(0, 8);
-    } else if (avail) {
-      vEl.textContent = 'Latest version: ' + avail.slice(0, 8);
-    } else {
-      vEl.textContent = '';
-    }
-  }
-
-  notesEl.textContent = notes ||
-    ('Change notes are unavailable' + (err ? ' (' + err + ')' : '') +
-     '.\nYou can still update — the kiosk will pull the latest version.');
-  confirmEl.style.display = 'block';
-}
-
-// Actually applies the update — only reached after the operator reviews the
-// change notes and presses "Update now".
-async function startUpdateNow() {
-  if (_updatePollTimer) return;
-  document.getElementById('update-confirm').style.display = 'none';
-  const btn = document.getElementById('btn-sys-update');
-  const out = document.getElementById('update-output');
-  btn.disabled = true;
-  out.style.display = 'block';
-  out.textContent = '';
-  setUpdateState('starting…');
-
-  let r;
-  try {
-    r = await api('/admin/system/check-updates', { method: 'POST' });
-  } catch (e) {
-    setUpdateState('failed to start');
+    const r = await api('/admin/system/check-updates', {method: 'POST'});
+    if (!r.ok || !(await r.json()).ok) throw new Error();
+    clearTimeout(_updatePollTimer);
+    _updatePollTimer = setTimeout(pollUpdateStatus, 1200);
+  } catch {
     btn.disabled = false;
-    toast('Could not start update: ' + e, 'error');
-    return;
+    toast('Could not start the update check.', 'error');
   }
-  if (!r.ok) {
-    const body = await r.json().catch(() => ({}));
-    setUpdateState('failed to start');
-    btn.disabled = false;
-    toast(body.message || 'Could not start update.', 'error');
-    return;
-  }
-
-  _updatePollTimer = setInterval(pollUpdateStatus, 2000);
-  pollUpdateStatus();
 }
 
 async function pollUpdateStatus() {
-  let r, body;
+  clearTimeout(_updatePollTimer);
+  const btn = document.getElementById('btn-sys-update');
+  const label = document.getElementById('update-state');
   try {
-    r = await api('/admin/system/update-status?lines=120');
-    body = await r.json();
-  } catch (e) {
-    return;
-  }
-  const out = document.getElementById('update-output');
-  if (body.log) out.textContent = body.log;
-  out.scrollTop = out.scrollHeight;
-
-  const state = body.state || 'unknown';
-  setUpdateState('state: ' + state);
-
-  const done = state === 'inactive' || state === 'failed';
-  if (done) {
-    clearInterval(_updatePollTimer);
-    _updatePollTimer = null;
-    document.getElementById('btn-sys-update').disabled = false;
-    if (state === 'failed') {
-      toast('Update failed. See log above.', 'error');
-      return;
-    }
-    // Success — most kiosk-side changes need a reboot to take effect.
-    if (confirm('Update complete. Reboot now to apply?')) {
-      rebootSystem();
-    }
+    const r = await api('/admin/system/update-status?lines=20');
+    if (!r.ok) throw new Error();
+    const body = await r.json();
+    const update = body.rollout || {};
+    const busy = ['active', 'activating', 'deactivating'].includes(body.state);
+    label.textContent = updateLabels[update.phase] || 'Status unavailable';
+    const short = value => (value || '—').slice(0, 12);
+    document.getElementById('update-versions').textContent =
+      'Application ' + short(update.installed) + ' · Target ' + short(update.target);
+    const out = document.getElementById('update-output');
+    out.style.display = body.state === 'failed' ? 'block' : 'none';
+    out.textContent = body.log || '';
+    btn.disabled = busy;
+    if (busy) _updatePollTimer = setTimeout(pollUpdateStatus, 2000);
+  } catch {
+    label.textContent = 'Status unavailable · reopen settings to check again';
+    btn.disabled = false;
   }
 }
 
@@ -736,10 +671,7 @@ document.getElementById('btn-sys-logs').addEventListener('click', loadLogs);
 document.getElementById('btn-sys-pin').addEventListener('click', changePin);
 document.getElementById('btn-sys-reset').addEventListener('click', factoryReset);
 document.getElementById('btn-sys-update').addEventListener('click', checkForUpdates);
-document.getElementById('btn-update-now').addEventListener('click', startUpdateNow);
-document.getElementById('btn-update-cancel').addEventListener('click', function () {
-  document.getElementById('update-confirm').style.display = 'none';
-});
+
 
 // ── Console tab (allow-listed diagnostic runner) ────────────────────────────
 

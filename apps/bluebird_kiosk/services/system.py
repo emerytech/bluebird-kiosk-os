@@ -6,6 +6,7 @@ build/live-build/config/includes.chroot/etc/polkit-1/rules.d/bluebird-kiosk.rule
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -67,18 +68,17 @@ def recent_logs(lines: int = 200) -> str:
     return result.stdout or result.stderr or ""
 
 
+def rollout_status() -> dict:
+    """Root publishes only non-secret application state."""
+    try:
+        record = json.loads(Path("/opt/bluebird-rollout/status.json").read_text())
+        return {key: record.get(key) for key in ("phase", "installed", "target", "at")}
+    except (OSError, ValueError, AttributeError):
+        return {"phase": "unknown"}
+
+
 def start_update() -> tuple[bool, str]:
-    """Kick off a `bluebird-update.service` run in the background.
-
-    The service is a oneshot unit that re-fetches the install bootstrap from
-    bluebird-alerts.com and re-runs install.sh — same as the manual
-    `curl … | sudo bash` workflow, but routed through a systemd unit so we
-    can drive it from the unprivileged admin app via polkit-allowed
-    `systemctl start`.
-
-    Returns immediately (the unit launches detached); the admin UI polls
-    `update_status()` to follow progress.
-    """
+    """Ask the policy-controlled updater to check. This cannot force activation."""
     try:
         result = subprocess.run(
             ["/usr/bin/systemctl", "start", "--no-block", "bluebird-update.service"],
