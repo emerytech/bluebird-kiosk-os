@@ -157,3 +157,29 @@ def test_poll_non_200_no_print(monkeypatch):
     cap = _setup(monkeypatch, jobs=[{"id": 1, "payload": "x", "printer_host": "h"}], get_status=403)
     assert pa.PrintAgent().poll_once() == 0
     assert cap["sent"] == [] and cap["posts"] == []
+
+
+def test_usb_only_collects_in_visitor_mode(monkeypatch):
+    from bluebird_kiosk.services import dymo
+    job = {"id": 8, "payload": "^XA^FDVISITOR^FS^FDAda^FS^FDHere to see: Lin^FS"
+                              "^FDBadge V-001^FS^FD2026-12-18^FS^FDTest School^FS^XZ",
+           "printer_host": dymo.DESTINATION}
+    cap = _setup(monkeypatch, jobs=[job])
+    cfg = dict(_cfg(False), DYMO_AUTO="1", DYMO_QUEUE="demo", DYMO_STOCK="30364")
+    monkeypatch.setattr(pa.config, "read_config", lambda: cfg)
+    agent = pa.PrintAgent()
+    assert agent.poll_once() == 0 and cap["get"] is None
+    cfg["DISPLAY_MODE"] = "visitor"
+    monkeypatch.setattr(dymo, "status", lambda: {"ready": False})
+    assert agent.poll_once() == 0 and cap["get"] is None
+    monkeypatch.setattr(dymo, "status", lambda: {"ready": True})
+    printed = []
+    monkeypatch.setattr(dymo, "print_one", lambda *args: printed.append(args))
+    assert agent.poll_once() == 1
+    assert cap["get"]["params"]["limit"] == 1
+    assert printed[0][2][1] == "Ada" and cap["posts"][-1]["json"]["ok"]
+    job.update(id=9, printer_host="old-printer")
+    assert agent.poll_once() == 1 and not cap["posts"][-1]["json"]["ok"]
+    job.update(id=10, printer_host=dymo.DESTINATION, payload="^XA^XZ")
+    assert agent.poll_once() == 1 and not cap["posts"][-1]["json"]["ok"]
+    assert len(printed) == 1 and not cap["sent"]

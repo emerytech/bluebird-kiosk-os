@@ -172,7 +172,9 @@
   }
 
   function hide() {
+    const input = active;
     active = null;
+    input?.blur();
     render();
   }
 

@@ -157,6 +157,7 @@ function setTab(name) {
   );
   if (name === 'network') loadNetwork();
   if (name === 'display') loadDisplay();
+  if (name === 'printer') usbPanel('refresh');
   if (name === 'console') consoleLoad();
   if (name === 'kiosk') loadKiosk();
   if (name === 'system') pollUpdateStatus();
@@ -800,3 +801,55 @@ if (_preauth) {
 } else {
   showLogin();
 }
+
+
+// USB setup uses only the local, PIN-authenticated admin session.
+const usb = id => document.getElementById('usb-' + id);
+function usbValidate() {
+  const testOnly = usb('stock').value === '30327';
+  usb('save').disabled = testOnly;
+  usb('auto').disabled = testOnly;
+  usb('test').disabled = !(usb('printer').value && usb('stock').value);
+}
+async function usbPanel(action) {
+  const test = action === 'test';
+  const opts = action === 'refresh' ? {} : {
+    method: 'POST',
+    body: JSON.stringify({queue: usb('printer').value, stock: usb('stock').value,
+                          automatic: usb('auto').checked})
+  };
+  const controls = ['printer', 'stock', 'test', 'save', 'refresh', 'auto'];
+  controls.forEach(id => { usb(id).disabled = true; });
+  usb('status').textContent = test ? 'Waiting for the printer…' : 'Checking printer…';
+  try {
+    const response = await api('/admin/printer' + (test ? '/test' : ''), opts);
+    const data = await response.json();
+    if (!response.ok) {
+      usb('status').textContent = typeof data.detail === 'string' ? data.detail : 'Check printer settings.';
+      return;
+    }
+    if (test) {
+      usb('status').textContent = 'Print service completed job ' + data.job + '. Check the printed label.';
+      return;
+    }
+    const printer = usb('printer');
+    printer.replaceChildren(new Option('Select a USB printer', ''));
+    data.devices.forEach(d => printer.add(new Option(d.name + ' · ' + d.queue.slice(-4), d.queue)));
+    printer.value = data.queue || (data.devices.length === 1 ? data.devices[0].queue : '');
+    const stock = usb('stock');
+    stock.replaceChildren(new Option('Select your label roll', ''));
+    Object.entries(data.media).forEach(([code, name]) => stock.add(new Option(code + ' · ' + name, code)));
+    stock.value = data.stock;
+    usb('auto').checked = data.automatic;
+    usb('mode').textContent = 'Automatic printing · ' + (data.automatic ? 'On in Visitor mode' : 'Off');
+    usb('last').textContent = data.last || '';
+    usb('status').textContent = (action === 'save' ? 'Settings saved. ' : '') + data.message;
+  } catch {
+    usb('status').textContent = test ? 'Status unknown. Check for a badge before retrying.' : 'Printer settings unavailable.';
+  } finally {
+    controls.forEach(id => { usb(id).disabled = false; });
+    usbValidate();
+  }
+}
+['printer','stock'].forEach(id => usb(id).addEventListener('change', usbValidate));
+['refresh','test','save'].forEach(id => usb(id).addEventListener('click', () => usbPanel(id)));

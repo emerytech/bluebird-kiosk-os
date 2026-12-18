@@ -1,6 +1,9 @@
 # Building BlueBird Kiosk OS
 
-Engineer-facing guide. Builds a single x86_64 `.iso` installer image.
+Use the [guided image builder](../iso-builder/README.md) for this pilot. The older Debian live-build path below is historical reference only. Do not publish its artifacts or boot them on physical devices.
+
+<details>
+<summary>Historical Debian build notes</summary>
 
 ## Build paths
 
@@ -96,9 +99,4 @@ Both live in `backend/app/api/public_kiosk_routes.py`. Both bypass tenant
 middleware and resolve `tenant_id` from the slug via `tenant_manager`.
 `tenant_id` is never accepted from the request body.
 
-## Release
-
-- Tag: `kiosk-os-vX.Y.Z`
-- Build the ISO, compute its SHA-256, upload both to the marketing CDN at
-  `https://bluebird-alerts.com/downloads/kiosk-os/latest/`.
-- Update `kiosk-os/docs/INSTALL.md` only if the install steps changed.
+</details>

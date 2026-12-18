@@ -32,7 +32,7 @@ if [[ ! -L "$slots/current" ]]; then
   ln -s baseline "$slots/current"
 fi
 [[ "$(readlink "$slots/current")" == baseline ]] || exit 4
-install -m 0644 "$here"/{controller,device,rollout-check}.py "$base/bin/"
+install -m 0644 "$here"/{controller,device,rollout-check,visitor}.py "$base/bin/"
 install -m 0755 "$here/run-slot" "$inc/opt/bluebird-kiosk/bin/bluebird-update" "$base/bin/"
 install -m 0644 "$inc"/etc/systemd/system/bluebird-update.{timer,service} /etc/systemd/system/
 # A running heartbeat is left alone. It picks up status reporting at its

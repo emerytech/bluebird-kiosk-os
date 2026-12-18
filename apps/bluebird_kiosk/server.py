@@ -28,7 +28,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from . import __version__, config
-from .services import display, nmcli_wrapper, pin, system
+from .services import dymo, display, nmcli_wrapper, pin, system
 from .services.beacon_cache import BeaconCache, assignments
 from .services.incident_poller import IncidentPoller
 from .services.print_agent import PrintAgent
@@ -63,6 +63,12 @@ _CORS_ORIGINS = {
 # signatures with typing.get_type_hints() which only sees module globals, so
 # closure-local classes fall back to query-parameter parsing and the route
 # always 422s with "field 'body' required".
+
+class DymoBody(BaseModel):
+    queue: str = Field(max_length=64)
+    stock: str = Field(max_length=12)
+    automatic: bool = False
+
 
 class WifiConnectBody(BaseModel):
     ssid: str = Field(..., min_length=1, max_length=64)
@@ -194,6 +200,8 @@ def create_app() -> FastAPI:
         redoc_url=None,
         openapi_url=None,
     )
+    from .services.pairing import Pairing
+    setup = Pairing()
     app.state.admin_sessions = {}
     # Single-slot store for the pending display revert. Holds the token
     # of the most recent /admin/display/apply that needs confirmation;
@@ -218,6 +226,13 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def _track_page_activity(request: Request, call_next):
+        if request.url.path.startswith("/firstboot/"):
+            if config.is_configured():
+                return JSONResponse({"detail": "Setup already complete."}, status_code=403)
+            if (request.headers.get("host") != "127.0.0.1:7311"
+                    or (request.method == "POST" and
+                        request.headers.get("origin") != "http://127.0.0.1:7311")):
+                return JSONResponse({"detail": "Local setup only."}, status_code=403)
         if request.url.path != "/_health":
             request.app.state.last_page_activity = time.monotonic()
         return await call_next(request)
@@ -263,7 +278,8 @@ def create_app() -> FastAPI:
                 "admin_locked.html",
                 {"request": request, "has_pin": pin.has_pin()},
             )
-        return templates.TemplateResponse("firstboot.html", {"request": request})
+        return templates.TemplateResponse("firstboot.html", {"request": request, "linked": config.has_license() and bool(config.read_config().get("SCHOOL_SLUG"))},
+                                          headers={"X-Frame-Options": "DENY", "Cache-Control": "no-store"})
 
     # ── First-boot wizard ────────────────────────────────────────────────────
 
@@ -271,7 +287,8 @@ def create_app() -> FastAPI:
     async def firstboot_index(request: Request):
         if config.is_configured():
             return _redirect("/")
-        return templates.TemplateResponse("firstboot.html", {"request": request})
+        return templates.TemplateResponse("firstboot.html", {"request": request, "linked": config.has_license() and bool(config.read_config().get("SCHOOL_SLUG"))},
+                                          headers={"X-Frame-Options": "DENY", "Cache-Control": "no-store"})
 
     @app.get("/firstboot/wifi/scan")
     async def firstboot_wifi_scan():
@@ -302,8 +319,20 @@ def create_app() -> FastAPI:
             {"exists": slug_exists_remote(cfg["BLUEBIRD_BACKEND"], body.slug)}
         )
 
+    @app.post("/firstboot/pair/{action}")
+    def pair_screen(action: str, request: Request):
+        result = setup.handle(action, request.headers.get("x-setup-attempt"))
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
     @app.post("/firstboot/license/redeem")
-    async def firstboot_license_redeem(body: LicenseBody):
+    def firstboot_license_redeem(body: LicenseBody):
+        with setup.lock:
+            if config.is_configured() or config.has_license():
+                raise HTTPException(409, "Already linked.")
+            setup.reset()
+            return _redeem(body)
+
+    def _redeem(body: LicenseBody):
         """Trade a license code for a bearer token. Persists the token to
         /etc/bluebird/license.token and records the slug + tenant name
         into kiosk.conf so the rest of the wizard knows which school we
@@ -367,7 +396,13 @@ def create_app() -> FastAPI:
         )
 
     @app.post("/firstboot/finalize")
-    async def firstboot_finalize(body: FinalizeBody):
+    def firstboot_finalize(body: FinalizeBody):
+        with setup.lock:
+            if config.is_configured():
+                raise HTTPException(409, "Setup already complete.")
+            return _finish_pin(body)
+
+    def _finish_pin(body: FinalizeBody):
         # By the time we get here, the license redeem step has already
         # persisted SCHOOL_SLUG + LEGACY_WALL_URL into kiosk.conf and
         # written the bearer token to /etc/bluebird/license.token. We just
@@ -599,6 +634,25 @@ def create_app() -> FastAPI:
     ) -> None:
         if not pin.admin_session_valid(x_admin_session, request.app.state.admin_sessions):
             raise HTTPException(status_code=401, detail="Admin session required.")
+
+    @app.get("/admin/printer", dependencies=[Depends(require_admin)])
+    def printer_status():
+        return dict(dymo.status(), last=app.state.print_agent.last_usb_status)
+
+    @app.post("/admin/printer", dependencies=[Depends(require_admin)])
+    def printer_configure(body: DymoBody):
+        try:
+            dymo.configure(body.queue, body.stock, body.automatic)
+            return dict(dymo.status(), last=app.state.print_agent.last_usb_status)
+        except dymo.PrinterError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/admin/printer/test", dependencies=[Depends(require_admin)])
+    def printer_test(body: DymoBody):
+        try:
+            return {"job": dymo.test_badge(body.queue, body.stock)}
+        except dymo.PrinterError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/admin", response_class=HTMLResponse)
     async def admin_index(request: Request):
@@ -890,6 +944,13 @@ def create_app() -> FastAPI:
 
     @app.post("/legacy-wall/api/visitor/checkin")
     async def visitor_checkin_proxy(request: Request):
+        with dymo.visitor_activity() as ready:
+            if not ready:
+                return JSONResponse({"error": "maintenance"}, status_code=503,
+                                    headers=_cors_headers(request))
+            return await forward_checkin(request)
+
+    async def forward_checkin(request: Request):
         cors = _cors_headers(request)
         token = config.read_license_token()
         if not token:

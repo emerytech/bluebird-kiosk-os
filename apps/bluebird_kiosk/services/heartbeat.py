@@ -788,7 +788,7 @@ def send_once() -> bool:
         "slug": slug,
         "device_id": device_id,
         "os_version": _read_os_version(),
-        "kiosk_version": _app_version(),
+        "kiosk_version": ("ota1 " if Path("/etc/bluebird-visitor.pub").is_file() else "") + _app_version(),
         "hostname": socket.gethostname(),
         "uptime_sec": _read_uptime(),
         "display_scheduled_off": _read_display_scheduled_off(),

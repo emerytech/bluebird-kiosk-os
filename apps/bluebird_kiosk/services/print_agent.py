@@ -25,6 +25,7 @@ from typing import Any, Dict, Optional, Tuple
 import requests
 
 from .. import __version__, config
+from . import dymo
 
 logger = logging.getLogger("bluebird-kiosk.printagent")
 
@@ -48,6 +49,7 @@ class PrintAgent:
 
     def __init__(self, *, interval_sec: int = POLL_INTERVAL_SEC) -> None:
         self._interval = max(1, int(interval_sec))
+        self.last_usb_status = ""
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -73,8 +75,16 @@ class PrintAgent:
     def poll_once(self) -> int:
         """One cycle: if enabled + enrolled, pull pending jobs, print each, ack. Returns the
         number of jobs handled (0 when disabled / not enrolled / nothing pending)."""
+        with dymo.visitor_activity() as ready:
+            return self._poll_unlocked() if ready else 0
+
+    def _poll_unlocked(self) -> int:
         cfg = config.read_config()
-        if not _enabled(cfg):
+        usb = cfg.get("DYMO_AUTO") == "1"
+        if usb:
+            if cfg.get("DISPLAY_MODE") != "visitor" or not dymo.status()["ready"]:
+                return 0
+        elif not _enabled(cfg):
             return 0
         backend = (cfg.get("BLUEBIRD_BACKEND") or "").rstrip("/")
         token = config.read_license_token()
@@ -87,7 +97,7 @@ class PrintAgent:
         try:
             resp = requests.get(
                 f"{backend}/api/public/kiosk/visitor/print-jobs",
-                params={"limit": MAX_JOBS_PER_POLL},
+                params={"limit": 1 if usb else MAX_JOBS_PER_POLL},
                 headers=headers,
                 timeout=REQUEST_TIMEOUT_SEC,
                 allow_redirects=False,
@@ -112,10 +122,25 @@ class PrintAgent:
             job_id = job.get("id")
             if job_id is None:
                 continue
-            ok, err = self._print_job(job)
+            if usb:
+                ok, err = self._usb_job(cfg, job)
+                self.last_usb_status = ("Last school job completed by CUPS." if ok
+                                        else "Last school job failed. " + str(err))
+            else:
+                ok, err = self._print_job(job)
             self._ack(backend, headers, int(job_id), ok, err)
             handled += 1
         return handled
+
+    def _usb_job(self, cfg, job):
+        # Cloud queue is tenant-wide. Never forward another printer's jobs to USB.
+        if job.get("printer_host") != dymo.DESTINATION:
+            return False, "Wrong destination for USB DYMO. Check school printer settings."
+        try:
+            dymo.print_one(cfg["DYMO_QUEUE"], cfg["DYMO_STOCK"], dymo.fields(job.get("payload")))
+            return True, None
+        except dymo.PrinterError as exc:
+            return False, str(exc)
 
     def _print_job(self, job: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
         """Send one job's ZPL payload to its printer over raw TCP. Returns (ok, error)."""

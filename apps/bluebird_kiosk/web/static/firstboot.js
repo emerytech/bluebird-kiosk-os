@@ -22,7 +22,7 @@ function showStep(idx) {
   currentStep = idx;
   // Per-step entry behavior.
   if (idx === 1) loadNetwork();
-  if (idx === 2) document.getElementById('license-input').focus();
+  if (idx === 2) startPair();
 }
 
 // ── License code formatting ─────────────────────────────────────────────────
@@ -151,6 +151,7 @@ function askWifiPassword(network) {
     setTimeout(() => { input.focus(); }, 30);
 
     function cleanup() {
+      window.BBOSK?.hide();
       modal.style.display = 'none';
       btnOk.removeEventListener('click', onOk);
       btnCancel.removeEventListener('click', onCancel);
@@ -207,6 +208,7 @@ async function connectWifi(network) {
 // ── Step 2: License code ────────────────────────────────────────────────────
 
 async function redeemLicense() {
+  window.BBOSK?.hide();
   const input = document.getElementById('license-input');
   const hint = document.getElementById('license-hint');
   const code = normalizeLicenseCode(input.value);
@@ -324,9 +326,9 @@ function escapeHTML(s) {
 document.getElementById('btn-start').addEventListener('click', () => showStep(1));
 document.getElementById('btn-network-continue').addEventListener('click', () => showStep(2));
 document.getElementById('btn-license').addEventListener('click', redeemLicense);
-document.getElementById('btn-license-back').addEventListener('click', () => showStep(1));
+document.getElementById('btn-license-back').addEventListener('click', startPair);
 document.getElementById('btn-finalize').addEventListener('click', finalize);
-document.getElementById('btn-pin-back').addEventListener('click', () => showStep(2));
+
 
 const licenseInput = document.getElementById('license-input');
 licenseInput.addEventListener('input', (e) => {
@@ -341,4 +343,63 @@ licenseInput.addEventListener('keydown', (e) => {
 
 buildNumpad('pin-1');
 buildNumpad('pin-2');
-showStep(0);
+const byId = id => document.getElementById(id);
+let cycle = 0, attempt = '', timer;
+function stopPair() { cycle++; clearTimeout(timer); }
+async function pairCall(action, id) {
+  const res = await fetch('/firstboot/pair/' + action, {method: 'POST', headers: {'X-Setup-Attempt':attempt}});
+  const result = await res.json();
+  if (id !== cycle) return;
+  if (!res.ok) throw Error(result.detail || 'Pairing unavailable.');
+  return result;
+}
+function failure(err, id) {
+  if (id !== cycle) return;
+  byId('pair-status').textContent = err.message || 'Try a new code.';
+  byId('new-code').hidden = false;
+}
+async function startPair() {
+  stopPair();
+  const id = cycle;
+  byId('manual-form').hidden = true;
+  byId('scan').hidden = false;
+  byId('confirm').hidden = byId('qr').hidden = true;
+  byId('new-code').hidden = false;
+  byId('pair-code').textContent = '';
+  byId('pair-status').textContent = 'Getting your code…';
+  try {
+    const r = await pairCall('start', id);
+    if (!r) return;
+    attempt = r.attempt;
+    byId('qr').src = 'data:image/png;base64,' + r.qr;
+    byId('qr').hidden = false;
+    byId('pair-code').textContent = r.code.slice(0,4) + '-' + r.code.slice(4);
+    byId('pair-status').textContent = 'Waiting for approval · Valid for 10 minutes';
+    async function check() {
+      try {
+        const linking = await pairCall('status', id);
+        if (!linking) return;
+        if (linking.state === 'waiting') { timer = setTimeout(check, 4000); return; }
+        byId('pair-status').textContent = 'Link to ' + linking.tenant_name + ' (' + linking.slug + ')? Only confirm your own campus.';
+        byId('confirm').hidden = false;
+      } catch (err) { failure(err, id); }
+    }
+    timer = setTimeout(check, 4000);
+  } catch (err) { failure(err, id); }
+}
+byId('back-net').onclick = () => {stopPair(); showStep(1);};
+byId('new-code').onclick = startPair;
+byId('manual').onclick = () => {
+  stopPair(); byId('scan').hidden = true; byId('manual-form').hidden = false; licenseInput.focus();
+};
+byId('confirm').onclick = async () => {
+  const id = cycle;
+  const buttons = ['confirm','new-code','manual','back-net'];
+  buttons.forEach(key => byId(key).disabled = true);
+  try {
+    const result = await pairCall('confirm', id);
+    if (result && result.slug) { stopPair(); showStep(3); }
+  } catch (err) { failure(err, id); }
+  finally { buttons.forEach(key => byId(key).disabled = false); }
+};
+showStep(document.body.dataset.linked === 'yes' ? 3 : 0);

@@ -7,28 +7,8 @@
 #   git clone https://github.com/emerytech/bluebird-emergency-alerts /tmp/bb
 #   sudo bash /tmp/bb/kiosk-os/install/install.sh
 #
-# Flags:
-#   --lockdown       OPT IN to the full harden: VT switching disabled, extra
-#                    TTYs masked, root locked, ssh disabled. Use for kiosks
-#                    deployed in public/hallway spaces where you don't want
-#                    a student finding a shell. Choose before provisioning.
-#   --keep-ssh       When combined with --lockdown, keep the SSH server
-#                    enabled (full harden minus the ssh-disable step). No
-#                    effect without --lockdown — ssh is on by default.
-#   --no-firstboot   Don't auto-launch the firstboot wizard on next reboot.
-#                    Use if you want to drop the device into kiosk mode via
-#                    a pre-baked /etc/bluebird/kiosk.conf.
-#   --debug          Backward-compat no-op. The "open + manageable" behavior
-#                    this used to enable is now the default; the flag is
-#                    accepted so older copies of the bootstrap script don't
-#                    break.
-#
-# Default behavior (no flags): SSH on, TTY switching reachable (Ctrl+Alt+F2),
-# root unlocked, all sshd defaults. Optimized for development + operator
-# access. Add --lockdown for the production-hardening pass.
-#
-# Fresh installations only. See docs/STAGED_UPDATES.md for existing devices.
-
+# Fresh machines only. Lockdown is the default. Never expose remote access
+# automatically. Supervised maintenance uses a separately authorized channel.
 set -euo pipefail
 
 # ── Locate the repo root (this script is at kiosk-os/install/install.sh) ─────
@@ -38,13 +18,13 @@ KIOSK_OS="$REPO_ROOT/kiosk-os"
 LIVE_BUILD_INC="$KIOSK_OS/build/live-build/config/includes.chroot"
 
 # ── Flags ─────────────────────────────────────────────────────────────────────
-LOCKDOWN=0
+LOCKDOWN=1
 SKIP_FIRSTBOOT=0
-KEEP_SSH=0
+
 for arg in "$@"; do
   case "$arg" in
     --lockdown) LOCKDOWN=1 ;;
-    --keep-ssh) KEEP_SSH=1 ;;
+
     --no-firstboot) SKIP_FIRSTBOOT=1 ;;
     --debug)
       # Backward-compat no-op — the open behavior --debug used to gate is
@@ -93,7 +73,7 @@ esac
 IS_UBUNTU=0
 [[ "${ID:-}" == "ubuntu" ]] && IS_UBUNTU=1
 
-log "kiosk install starting (repo: $REPO_ROOT, distro=${ID:-?}/${VERSION_ID:-?}, lockdown=$LOCKDOWN, keep-ssh=$KEEP_SSH, firstboot=$((1 - SKIP_FIRSTBOOT)))"
+log "kiosk install starting (repo: $REPO_ROOT, distro=${ID:-?}/${VERSION_ID:-?}, lockdown=$LOCKDOWN, firstboot=$((1 - SKIP_FIRSTBOOT)))"
 
 # ── apt packages ─────────────────────────────────────────────────────────────
 log "installing apt packages (this is the slow step)"
@@ -141,7 +121,7 @@ enable_non_free_firmware
 #   that into the single `linux-firmware` package (and Ubuntu's
 #   `firmware-linux` doesn't exist).
 if [[ "$IS_UBUNTU" -eq 1 ]]; then
-  CHROMIUM_PKG=chromium-browser
+  CHROMIUM_PKG=ca-certificates  # real browser installed below, no snap in chroot
   FIRMWARE_PKGS=(linux-firmware)
 else
   CHROMIUM_PKG=chromium
@@ -151,6 +131,7 @@ fi
 # Mirror of kiosk-os/build/live-build/config/package-lists/bluebird-kiosk.list.chroot,
 # minus things only relevant inside a live ISO build (debian-installer, etc.)
 APT_PACKAGES=(
+  cups cups-client cups-filters printer-driver-dymo python3-cups fonts-dejavu-core xz-utils
   # Display stack
   sway swayidle swaylock seatd xwayland
   mesa-vulkan-drivers libgl1-mesa-dri
@@ -182,7 +163,7 @@ APT_PACKAGES=(
   # Python runtime for our app
   python3 python3-pip python3-venv
   python3-fastapi python3-uvicorn python3-jinja2 python3-pydantic
-  python3-bcrypt python3-requests
+  python3-cryptography python3-bcrypt python3-requests python3-qrcode python3-pil
 
   # Firmware for common WiFi/eth chips (distro-branched: see FIRMWARE_PKGS above)
   "${FIRMWARE_PKGS[@]}"
@@ -251,15 +232,15 @@ if [[ "$IS_UBUNTU" -eq 1 ]]; then
   if [[ ! -x /usr/bin/chromium ]]; then
     die "Ubuntu: xtradeb chromium install left no /usr/bin/chromium — investigate before continuing"
   fi
-  # Ubuntu 23.10+ restricts unprivileged user namespaces via AppArmor,
-  # which Chromium's sandbox depends on. Without this sysctl, every
-  # `/usr/bin/chromium` invocation under sway dies with "No usable
-  # sandbox!" before painting anything. The setting is harmless on a
-  # single-purpose kiosk (we run one trusted Chromium and nothing else).
-  log "Ubuntu: enabling unprivileged user namespaces (chromium sandbox prereq)"
-  sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null
-  printf 'kernel.apparmor_restrict_unprivileged_userns=0\n' \
-    > /etc/sysctl.d/60-bluebird-kiosk-userns.conf
+  # Restrict the user namespace exception to Chromium on Ubuntu.
+  install -d /etc/apparmor.d
+  cat >/etc/apparmor.d/bluebird-chromium <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+profile bluebird-chromium /usr/lib/chromium/chromium flags=(unconfined) {
+  userns,
+}
+EOF
 fi
 
 # ── User + directories ───────────────────────────────────────────────────────
@@ -320,6 +301,7 @@ chown -R bluebird-kiosk:bluebird-kiosk /opt/bluebird-kiosk/share/cache-ext/
 
 # ── Drop /etc and /opt files ─────────────────────────────────────────────────
 log "installing systemd units"
+install -D -m 0755 "$KIOSK_OS/install/dymo_discover.py" /usr/local/libexec/bluebird-dymo.py
 install -m 0644 "$LIVE_BUILD_INC"/etc/systemd/system/bluebird-*.service \
                 "$LIVE_BUILD_INC"/etc/systemd/system/bluebird-*.timer \
                 "$LIVE_BUILD_INC"/etc/systemd/system/bluebird-*.target \
@@ -489,6 +471,7 @@ EOF
 log "enabling kiosk services + setting default target"
 systemctl daemon-reload
 systemctl enable NetworkManager.service
+systemctl enable cups.service bluebird-dymo.timer
 systemctl unmask greetd.service 2>/dev/null || true
 systemctl enable greetd.service
 # Self-heal a box that is ALREADY running the dual-compositor fault. The
@@ -572,20 +555,8 @@ systemctl set-default bluebird-kiosk.target
 # the previous install state — idempotent + safe on fresh systems.
 systemctl disable bluebird-kiosk.service 2>/dev/null || true
 
-# ── SSH for remote management (always — operator + auto-update need it) ─────
-# openssh-server is installed + enabled unconditionally now. The hardening
-# pass below can selectively disable it when --lockdown is set without
-# --keep-ssh; by default it stays on.
-if ! dpkg -s openssh-server >/dev/null 2>&1; then
-  log "installing openssh-server (default — remote management on by default)"
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server
-fi
-systemctl enable --now ssh.service 2>/dev/null || systemctl enable --now sshd.service 2>/dev/null || true
-
-# ── Harden (opt-in via --lockdown) ───────────────────────────────────────────
-# Default behavior: leave VT switching reachable, root unlocked, ssh on,
-# extra TTYs unmasked. Pass --lockdown for a kiosk that's going into a
-# hallway or other unsupervised location.
+# Block both regular and socket-activated SSH before the first boot.
+systemctl mask ssh.socket ssh.service sshd.service
 if [[ "$LOCKDOWN" -eq 1 ]]; then
   log "applying lockdown (--lockdown)"
   install -d /etc/systemd/logind.conf.d
@@ -601,20 +572,7 @@ KillUserProcesses=no
 EOF
   systemctl mask getty@tty2.service getty@tty3.service getty@tty4.service \
     getty@tty5.service getty@tty6.service
-  if [[ "$KEEP_SSH" -eq 1 ]]; then
-    warn "lockdown + keep-ssh: harden applied, SSH left enabled for remote ops"
-  else
-    systemctl disable ssh.service 2>/dev/null || true
-    warn "lockdown: SSH disabled — only Ctrl+Alt+T (PIN-gated) reaches a shell"
-  fi
-  passwd -l root || true
-else
-  log "no lockdown — SSH on, TTY switching reachable, root unlocked (default)"
-  # Undo any residual lockdown from a prior --lockdown run on this same box,
-  # so re-running the installer without --lockdown actually lifts it.
-  rm -f /etc/systemd/logind.conf.d/bluebird-kiosk.conf
-  systemctl unmask getty@tty2.service getty@tty3.service getty@tty4.service \
-    getty@tty5.service getty@tty6.service 2>/dev/null || true
+  passwd -l root
 fi
 
 # ── Boot splash (Plymouth) + GRUB tweaks ─────────────────────────────────────
@@ -719,59 +677,8 @@ if [[ -f /etc/default/grub ]]; then
   fi
 fi
 
-# ── Record installed version ─────────────────────────────────────────────────
-# Stamp /etc/bluebird/kiosk-os.version with whatever the server currently
-# advertises for legacy reporting. This stamp never authorizes an app update.
-# Source the kiosk.conf inside a subshell so we don't pollute this script's
-# env. The file is plain KEY=value (no quotes), so no stripping is needed.
-BACKEND_FOR_VERSION="$(
-  if [[ -f /etc/bluebird/kiosk.conf ]]; then
-    # shellcheck disable=SC1091
-    source /etc/bluebird/kiosk.conf 2>/dev/null || true
-  fi
-  printf '%s' "${BLUEBIRD_BACKEND:-https://bluebird-alerts.com}"
-)"
-log "recording installed version (from ${BACKEND_FOR_VERSION})"
-VERSION_JSON="$(curl -fsSL --max-time 10 \
-  "${BACKEND_FOR_VERSION}/api/public/kiosk-os/version" 2>/dev/null || true)"
-RECORDED_VERSION=""
-if [[ -n "$VERSION_JSON" ]]; then
-  # Parse JSON via python3 (always installed via apt list). Avoid jq —
-  # not on the kiosk apt list.
-  RECORDED_VERSION="$(printf '%s' "$VERSION_JSON" | /usr/bin/python3 -c \
-    'import json, sys
-try:
-    print(json.load(sys.stdin).get("version", ""))
-except Exception:
-    pass' 2>/dev/null || true)"
+# Stamp the actual embedded revision, never an unrelated server build.
+if [[ -f /opt/bluebird-setup/kiosk-os/REVISION ]]; then
+  install -m 0644 /opt/bluebird-setup/kiosk-os/REVISION /etc/bluebird/kiosk-os.version
 fi
-if [[ -n "$RECORDED_VERSION" ]]; then
-  printf '%s\n' "$RECORDED_VERSION" > /etc/bluebird/kiosk-os.version
-  log "  installed version: $RECORDED_VERSION"
-else
-  warn "  could not fetch version from server — legacy OS stamp unavailable"
-fi
-
-# ── Done ─────────────────────────────────────────────────────────────────────
-echo
-log "kiosk install complete."
-echo
-echo "Next steps:"
-echo "  1. Reboot:  sudo reboot"
-echo "  2. On reboot, the firstboot wizard will appear in fullscreen Chromium."
-echo "     Walk through: WiFi (or skip for Ethernet) → school slug → 6-digit PIN."
-echo "  3. After firstboot, the kiosk lands at the configured Legacy Wall URL."
-echo
-echo "Recovery:"
-echo "  - For existing devices follow docs/STAGED_UPDATES.md."
-echo "  - PIN-gated terminal at the kiosk: Ctrl+Alt+T (enter the admin PIN)."
-echo "  - Wipe & restart firstboot:  sudo rm /etc/bluebird/configured /etc/bluebird/admin.pin && sudo reboot"
-echo
-# SSH is on by default; surface the address. Suppressed only when --lockdown
-# was applied AND --keep-ssh wasn't, which is the one combination that
-# actually turns ssh off.
-if [[ "$LOCKDOWN" -eq 0 || "$KEEP_SSH" -eq 1 ]]; then
-  KIOSK_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
-  echo "SSH: enabled — reach this kiosk with  ssh <user>@${KIOSK_IP:-<ip>}"
-  echo
-fi
+log "BlueBird Kiosk OS installed. Restart to pair the screen. SSH disabled."

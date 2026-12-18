@@ -43,6 +43,7 @@
         <button data-tab="network" class="active">Network</button>
         <button data-tab="display">Display</button>
         <button data-tab="kiosk">Kiosk</button>
+        <button data-tab="printer">Printer</button>
         <button data-tab="console">Console</button>
         <button data-tab="system">System</button>
       </div>
@@ -136,6 +137,32 @@
             <button id="btn-kiosk-restart" class="secondary">Restart kiosk service</button>
             <button id="btn-kiosk-slug" class="secondary">Change school slug</button>
           </div>
+        </div>
+      </div>
+
+      <div class="pane" data-tab="printer">
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <h2>USB badge printer</h2>
+            <button id="usb-refresh" class="secondary">Refresh</button>
+          </div>
+          <p id="usb-status" role="status" aria-live="polite"></p>
+          <label for="usb-printer">DYMO LabelWriter</label>
+          <select id="usb-printer"></select>
+          <label for="usb-stock">Label roll number</label>
+          <select id="usb-stock"></select>
+          <button id="usb-test" class="primary" disabled>Print one test badge</button>
+          <button class="secondary" id="usb-save" disabled>Save printer settings</button>
+          <p class="meta">The test prints locally and leaves the visitor log and school queue untouched.</p>
+          <details id="usb-options">
+            <summary id="usb-mode">Automatic printing</summary>
+            <p class="meta">Leave off for testing. For live check-ins, review old jobs and disable other agents first.
+              In Visitors, choose DYMO and enter <b>usb-dymo.invalid</b> as the printer address.
+              This agent will mark other destinations as failed.</p>
+            <label><input type="checkbox" id="usb-auto"> Print school check-ins in Visitor mode</label>
+            <p class="meta">Choose Save printer settings to apply changes.</p>
+            <p id="usb-last" class="meta"></p>
+          </details>
         </div>
       </div>
 
