@@ -1,64 +1,36 @@
-# Installing BlueBird Kiosk OS
+# BlueBird Kiosk OS installation and pairing
 
-This guide is for school IT staff who want to turn a mini-PC into a BlueBird
-Legacy Wall kiosk.
+Internal pilot for dedicated Intel or AMD 64-bit players. QR pairing requires the corresponding BlueBird server pilot. This branch does not change the fleet release or enable pairing in production. Older media can erase storage without confirmation. Reject older, unsigned or unverified media. For an existing paired player use [supervised updates](STAGED_UPDATES.md).
 
-## Prerequisites
+## Before you touch a disk
 
-- A reasonably modern **x86_64 mini-PC** (Beelink, Intel NUC, GMKtec, or
-  similar). At least 4 GB RAM and 64 GB internal storage.
-- A **USB stick** (8 GB or larger) for the installer.
-- A **monitor** and a **USB keyboard** for the install. Once installed, no
-  keyboard is needed.
-- The **school slug** assigned by BlueBird (e.g. `nen`).
+1. Get authorization to repurpose the player. Verify the backup can be restored and record recovery keys. Write down the target drive model and size. Unplug external storage and extra drives.
+2. Have a dedicated PC with at least 4 GB of RAM and 64 GB of storage, a keyboard, a mouse or touch display, power, wired internet and a blank USB drive of at least 8 GB. Installation downloads Ubuntu packages and Chromium from XtraDeb. IT must approve these sources.
+3. Have the district administrator verify the intended campus, product entitlement and unused kiosk license. Keep a phone or laptop at hand. If the new player already displays Welcome to BlueBird, skip to pairing.
 
-## Step 1 — Create the installer USB
+## Install
 
-1. Download `bluebird-kiosk-os.iso` from
-   `https://bluebird-alerts.com/downloads/kiosk-os/latest`.
-2. Verify the SHA-256 checksum listed on that page matches the file you
-   downloaded.
-3. Flash the ISO to a USB stick with **Balena Etcher**
-   (`https://etcher.balena.io`) or the equivalent tool on Windows / macOS / Linux.
+1. Have IT verify the approved release signature and SHA-256. Use balenaEtcher on a separate computer. Choose **Flash from file**, open the ISO, then **Select target**. Verify the USB by size. **Flash** erases the USB. Wait for validation and eject. Decline any prompt to reformat.
+2. Connect the display, Ethernet and keyboard to the player. Insert the USB. Power on and open the one-time boot menu (often F12, F11 or Esc). Choose the USB. Select **Start guided installation** and press Enter. If boot fails, check with IT before changing security settings.
+3. Ubuntu handles installation. Move with Tab and arrow keys, toggle options with Space, and press Enter to select. Under Network configuration wait for a valid address, then select **Done**. If there is no address or your school requires special settings, contact IT.
+4. Under Guided storage match the disk by model and capacity before choosing **Use an entire disk**. Follow IT policy on encryption, startup unlocks and recovery keys. Select **Done**. Review every filesystem, partition and used device. Select **Back** to correct mistakes or **Done** to proceed.
+5. Enter your name, a unique computer name, a local administrator username and a unique strong password twice. Store credentials in the district vault. Select **Done**.
+6. At the final destructive-action warning leave **No** selected if unsure. **Continue will erase the target disk**. Proceed only after confirming authorization, backup and drive identity.
+7. Leave power and Ethernet connected. If an error appears, save the error for IT and stop. After success remove the USB when prompted, press Enter if requested and boot from internal storage. If the USB menu returns, check boot order without repeating the install.
 
-## Step 2 — Install onto the kiosk
+## Pair one screen at a time
 
-1. Plug the USB stick and a keyboard into the mini-PC.
-2. Power on. Press the BIOS boot-menu key (usually `F7`, `F10`, `F11`, or
-   `Esc`) and choose the USB device.
-3. The installer (Calamares) opens. Click **Install BlueBird Kiosk OS**.
-4. Choose the target disk. **The disk will be wiped.** Do not run this on a
-   device with files you want to keep.
-5. Click **Install** and wait 5–10 minutes.
-6. When prompted, remove the USB stick and click **Reboot**.
+1. Choose **Set up this screen**. Keep Ethernet connected or select the approved Wi-Fi network, enter its password and tap **Connect**. Check the connection and choose **Continue**.
+2. Leave **Pair your screen** visible. Use only the QR code on the physical player in front of you or go to bluebirdalerts.com/activate. The eight-character screen code expires in ten minutes. Never approve forwarded codes.
+3. Verify the domain, then **Continue to BlueBird**. Sign in as a district administrator if requested and select the intended campus. Navigate through **Signage → Screens & devices → Kiosk management → Set up a screen** if needed.
+4. Compare the screen code. Type all eight characters if missing. Choose an unused license for the correct location. Check the school on the **Approve** button before pressing it.
+5. On the player compare the school name and identifier with the intended campus. Only tap **Confirm school** if both match. For a mismatch stop, contact IT, then use **New code**. A pending reservation can last up to ten minutes.
+6. If QR pairing is unavailable and IT provided an unused license, use **Enter license instead**. Verify the license belongs to the intended campus before entering it. Enter the full BB-XXXX-XXXX-XXXX value, choose **Continue** and verify the linked school. This path directly redeems the license. Never enter a pairing code here.
+7. Choose a private six-digit device PIN. Enter it on the left, repeat on the right, then select **Finish Setup**. Store the PIN for on-site staff separately from the OS password. Wait for **All set** and the restart.
 
-## Step 3 — First-boot wizard
+## Verify before leaving
 
-After the reboot the kiosk shows a setup wizard.
-
-1. **Network.** Pick a WiFi network and enter the password. Skip this step if
-   you've plugged in an Ethernet cable.
-2. **School slug.** Type the slug you were given. The wizard will check the
-   slug exists and has Legacy Wall enabled before continuing.
-3. **Admin PIN.** Choose a 6-digit PIN. **Write this down somewhere safe** —
-   without it, you can't fix WiFi or display issues on this kiosk.
-4. The kiosk will reboot one more time and open Legacy Wall in fullscreen.
-
-## Step 4 — Verify
-
-- Legacy Wall fills the entire screen with no browser UI.
-- Five-finger long-press anywhere should open the admin overlay. Enter the
-  PIN to confirm it works.
-- Open the BlueBird super-admin **Devices** view; this kiosk should appear
-  as online within 1 minute.
-
-## Troubleshooting
-
-| Symptom | Try |
-|---|---|
-| Installer doesn't boot | Press BIOS boot-menu key. Disable Secure Boot if available. |
-| WiFi doesn't appear | Plug in Ethernet for first-boot; configure WiFi later via admin overlay. |
-| "Unknown school slug" | Confirm the slug with BlueBird support. Spelling matters; no spaces or capitals. |
-| Forgot admin PIN | Reboot from the installer USB and run the installer again. |
-
-Full admin reference: [ADMIN.md](ADMIN.md).
+- In **Signage → Screens & devices** open **Managed kiosks**. Refresh and check the player name, campus and recent check-in. Open **Review screen assignments**. Verify the expected Legacy Wall or published Beacon Board, output and schedule for this player only.
+- Check the picture on the physical display, touch response if applicable and normal wake behavior. A check-in alone does not prove successful rendering.
+- On expiry use **New code** and repeat approval. If check-in fails check power and Ethernet and refresh. Contact IT for missing licenses, mismatched schools, boot problems or a stalled restart. Provide the player name, time and error. Keep private credentials and codes out of screenshots.
+- Normal pairing needs no Tailscale account or inbound SSH. Do not open router ports or enable remote administration for installation.
