@@ -151,6 +151,7 @@ function askWifiPassword(network) {
     setTimeout(() => { input.focus(); }, 30);
 
     function cleanup() {
+      window.BBOSK?.hide();
       modal.style.display = 'none';
       btnOk.removeEventListener('click', onOk);
       btnCancel.removeEventListener('click', onCancel);
@@ -207,6 +208,7 @@ async function connectWifi(network) {
 // ── Step 2: License code ────────────────────────────────────────────────────
 
 async function redeemLicense() {
+  window.BBOSK?.hide();
   const input = document.getElementById('license-input');
   const hint = document.getElementById('license-hint');
   const code = normalizeLicenseCode(input.value);

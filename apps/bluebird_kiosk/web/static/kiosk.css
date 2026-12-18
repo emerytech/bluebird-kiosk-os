@@ -577,3 +577,16 @@ body.osk-keyboard-open {
   .wizard-body .numpad {margin:10px auto;gap:6px}
   .wizard-body .numpad button {min-height:54px;height:55px;padding:4px}
 }
+
+/* Reserve the five keyboard rows inside the wizard scroll area. On 720p
+   players, keep manual license entry and Continue visible together. */
+.wizard-body:has(.osk-open) .wizard {height:calc(100vh - 340px)}
+.wizard-body:has(.osk-open) .wizard-header {display:none}
+.wizard-body:has(.osk-open) .wizard-main {padding:8px}
+.wizard-body:has(.osk-open) .step-inner {padding:16px 24px}
+.wizard-body:has(.osk-open) .step-meta {display:none}
+.wizard-body:has(.osk-open) .step h1 {font-size:26px;margin:0 0 8px}
+.wizard-body:has(.osk-open) .lead {font-size:17px;margin:0 0 8px}
+.wizard-body:has(.osk-open) .step-footer {margin-top:10px}
+.wizard-body:has(.osk-open) .modal-back {top:0;bottom:340px;overflow:auto;padding-top:8px}
+.wizard-body:has(.osk-open) .modal-card {padding:16px}
