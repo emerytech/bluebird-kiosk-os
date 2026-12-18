@@ -31,6 +31,8 @@ def enroll(identity):
     device.BIN = Path("/opt/bluebird-kiosk/bin")
     system = device.Device()
     ctl.require(system.identity() == identity, "unexpected device")
+    ctl.require((root / "baseline").resolve() == Path("/opt/bluebird-kiosk/src"),
+                "unexpected baseline")
     info = json.loads((HERE / "current.json").read_bytes())
     now = int(time.time())
     p = visitor.verify(dict(**info, expires=now + 1800, device_sha256=identity, action="activate"),

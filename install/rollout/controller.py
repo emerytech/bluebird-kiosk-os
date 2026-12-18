@@ -235,7 +235,7 @@ def transaction(root, system, read_policy, download, now):
             # Verified archives can be downloaded again. Keep the active and
             # previous application directories intact for rollback.
             for old in sorted(root.glob("*.zip"), key=lambda f: f.stat().st_mtime)[:-2]:
-                if re.fullmatch("[0-9a-f]{64}\.zip", old.name):
+                if re.fullmatch(r"[0-9a-f]{64}\.zip", old.name):
                     old.unlink()
         else:
             require(len(list(root.glob("*.zip"))) < 12, "review retained packages")
