@@ -24,6 +24,7 @@ MEDIA = {
     "30323": ("Shipping", "w154h286", 154, 286),
     "30252": ("Address", "w79h252", 79, 252),
 }
+TEST_MEDIA = {"30327": ("File folder (test only)", "w57h248", 57, 248)}
 DESTINATION = "usb-dymo.invalid"
 _LOCK = threading.Lock()
 
@@ -66,7 +67,7 @@ def status():
     cfg = config.read_config()
     result = dict(queue=cfg.get("DYMO_QUEUE", ""), stock=cfg.get("DYMO_STOCK", ""),
                   automatic=cfg.get("DYMO_AUTO") == "1", devices=[], ready=False,
-                  media={k: v[0] for k, v in MEDIA.items()})
+                  media={k: v[0] for k, v in (MEDIA | TEST_MEDIA).items()})
     try:
         result["devices"] = devices()
         if not result["devices"]:
@@ -82,6 +83,8 @@ def status():
 
 
 def configure(queue, stock, automatic):
+    if stock in TEST_MEDIA:
+        raise PrinterError("This roll is for local test prints only.")
     if not queue and not automatic:
         stock = ""
     else:
@@ -102,6 +105,14 @@ def fields(payload):
 
 
 def render(stock, lines):
+    if stock == "30327":
+        # The narrow die-cut label occupies only part of the backing paper.
+        page = Image.new("L", (992, 228), 255)
+        draw = ImageDraw.Draw(page)
+        for y, size, text in [(131, 42, "TEST  /  NO ACCESS"), (181, 31, "Sample Visitor   •   BlueBird   •   30327")]:
+            font = ImageFont.truetype("DejaVuSans-Bold.ttf", size)
+            draw.text((500, y), text, font=font, anchor="mm", fill=0)
+        return page.transpose(Image.Transpose.ROTATE_90)
     _, _, width, height = MEDIA[stock]
     # Draw landscape at 4 pixels/pt, inside the PPD's imageable area, then rotate
     # into the driver's portrait feed direction. No dependence on desktop scaling.
@@ -130,8 +141,9 @@ def render(stock, lines):
     return page.transpose(Image.Transpose.ROTATE_90)
 
 
-def print_one(queue, stock, lines):
-    if stock not in MEDIA:
+def print_one(queue, stock, lines, *, local_test=False):
+    media = MEDIA | TEST_MEDIA if local_test else MEDIA
+    if stock not in media:
         raise PrinterError("Choose a label size first.")
     if not _LOCK.acquire(blocking=False):
         raise PrinterError("Printer busy. Wait for the previous badge.")
@@ -141,7 +153,7 @@ def print_one(queue, stock, lines):
             render(stock, lines).save(doc, "PDF", resolution=288)
             doc.flush()
             job = client.printFile(queue, doc.name, "BlueBird badge",
-                                   {"PageSize": MEDIA[stock][1], "copies": "1",
+                                   {"PageSize": media[stock][1], "copies": "1",
                                     "job-sheets": "none,none", "print-scaling": "none"})
         deadline = time.monotonic() + 25
         while time.monotonic() < deadline:
@@ -163,4 +175,4 @@ def print_one(queue, stock, lines):
 
 def test_badge(queue, stock):
     return print_one(queue, stock, ["TEST  /  NO ACCESS", "Sample Visitor", "Here to see: Front Desk",
-                                   "Badge TEST", "Roll " + stock, "BlueBird Kiosk OS"])
+                                   "Badge TEST", "Roll " + stock, "BlueBird Kiosk OS"], local_test=True)

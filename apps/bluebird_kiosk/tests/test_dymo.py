@@ -54,7 +54,7 @@ def test_pin_and_local_only(monkeypatch, tmp_path):
     client.headers["X-Admin-Session"] = "demo"
     assert client.get("/admin/printer").status_code == 200
     calls = []
-    monkeypatch.setattr(dymo, "print_one", lambda *args: calls.append(args) or 123)
+    monkeypatch.setattr(dymo, "print_one", lambda *args, **kwargs: calls.append(args) or 123)
     assert client.post("/admin/printer/test", json=body).json() == {"job": 123}
     assert len(calls) == 1 and calls[0][2][0] == "TEST  /  NO ACCESS"
     assert not dymo.config.CONF_PATH.exists()
@@ -78,3 +78,21 @@ def test_scheduler_failure(monkeypatch):
     monkeypatch.setattr(dymo, "render", lambda *a: dymo.Image.new("L", (100, 100)))
     with pytest.raises(dymo.PrinterError, match="stopped"):
         dymo.test_badge("test", "30364")
+
+
+def test_file_folder_local_only(monkeypatch):
+    with pytest.raises(dymo.PrinterError):
+        dymo.configure("queue", "30327", True)
+    with pytest.raises(dymo.PrinterError):
+        dymo.print_one("queue", "30327", [])
+    class Local:
+        def printFile(self, queue, path, name, opts):
+            assert opts["PageSize"] == "w57h248" and opts["copies"] == "1"
+            return 27
+
+        def getJobAttributes(self, job):
+            return {"job-state": 9}
+
+    monkeypatch.setattr(dymo, "connection", lambda q: Local())
+    monkeypatch.setattr(dymo, "render", lambda *a: dymo.Image.new("L", (228, 992)))
+    assert dymo.test_badge("queue", "30327") == 27

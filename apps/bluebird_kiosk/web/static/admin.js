@@ -806,6 +806,9 @@ if (_preauth) {
 // USB setup uses only the local, PIN-authenticated admin session.
 const usb = id => document.getElementById('usb-' + id);
 function usbValidate() {
+  const testOnly = usb('stock').value === '30327';
+  usb('save').disabled = testOnly;
+  usb('auto').disabled = testOnly;
   usb('test').disabled = !(usb('printer').value && usb('stock').value);
 }
 async function usbPanel(action) {
