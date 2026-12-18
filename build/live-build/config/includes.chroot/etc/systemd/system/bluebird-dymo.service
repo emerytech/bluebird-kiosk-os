@@ -1,0 +1,15 @@
+[Unit]
+Description=Discover local BlueBird USB badge printers
+After=cups.service
+Wants=cups.service
+
+[Service]
+Type=oneshot
+RuntimeDirectory=bluebird-dymo
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -IB /usr/local/libexec/bluebird-dymo.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+TimeoutStartSec=35

@@ -22,8 +22,20 @@ echo "$revision" > "$tmp/bluebird/REVISION"
 git -C .. archive --format=tar --prefix=kiosk-os/ HEAD apps build/live-build/config/includes.chroot install | gzip -n > "$tmp/bluebird/payload.tar.gz"
 (cd "$tmp/bluebird" && sha256sum payload.tar.gz > payload.sha256)
 git -C .. archive HEAD:iso-builder | tar -xf - -C "$tmp"
+# Refresh Casper's file inventory for the replacement menu and embedded payload.
+xorriso -osirrox on -indev "$cache/$base" -extract /md5sum.txt "$tmp/original.md5"
+grep -vE '  \./(boot/grub/(grub.cfg|bluebird.png)|nocloud/.*|bluebird/.*)$' "$tmp/original.md5" > "$tmp/md5sum.txt"
+(
+  cd "$tmp"
+  mkdir -p boot/grub
+  cp grub.cfg boot/grub/grub.cfg
+  cp boot.png boot/grub/bluebird.png
+  cp -R autoinstall nocloud
+  md5sum ./boot/grub/grub.cfg ./boot/grub/bluebird.png ./bluebird/* ./nocloud/* >> md5sum.txt
+)
 # Keep Ubuntu's BIOS + EFI boot catalog, no hand-computed offsets.
 xorriso -indev "$cache/$base" -outdev "$tmp/$out" -boot_image any replay \
+  -map "$tmp/md5sum.txt" /md5sum.txt \
   -map "$tmp/autoinstall" /nocloud -map "$tmp/bluebird" /bluebird \
   -map "$tmp/grub.cfg" /boot/grub/grub.cfg -map "$tmp/boot.png" /boot/grub/bluebird.png \
   -commit

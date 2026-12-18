@@ -131,6 +131,7 @@ fi
 # Mirror of kiosk-os/build/live-build/config/package-lists/bluebird-kiosk.list.chroot,
 # minus things only relevant inside a live ISO build (debian-installer, etc.)
 APT_PACKAGES=(
+  cups cups-client cups-filters printer-driver-dymo python3-cups fonts-dejavu-core xz-utils
   # Display stack
   sway swayidle swaylock seatd xwayland
   mesa-vulkan-drivers libgl1-mesa-dri
@@ -300,6 +301,7 @@ chown -R bluebird-kiosk:bluebird-kiosk /opt/bluebird-kiosk/share/cache-ext/
 
 # ── Drop /etc and /opt files ─────────────────────────────────────────────────
 log "installing systemd units"
+install -D -m 0755 "$KIOSK_OS/install/dymo_discover.py" /usr/local/libexec/bluebird-dymo.py
 install -m 0644 "$LIVE_BUILD_INC"/etc/systemd/system/bluebird-*.service \
                 "$LIVE_BUILD_INC"/etc/systemd/system/bluebird-*.timer \
                 "$LIVE_BUILD_INC"/etc/systemd/system/bluebird-*.target \
@@ -469,6 +471,7 @@ EOF
 log "enabling kiosk services + setting default target"
 systemctl daemon-reload
 systemctl enable NetworkManager.service
+systemctl enable cups.service bluebird-dymo.timer
 systemctl unmask greetd.service 2>/dev/null || true
 systemctl enable greetd.service
 # Self-heal a box that is ALREADY running the dual-compositor fault. The

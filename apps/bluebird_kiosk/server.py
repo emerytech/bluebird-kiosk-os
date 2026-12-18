@@ -28,7 +28,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from . import __version__, config
-from .services import display, nmcli_wrapper, pin, system
+from .services import dymo, display, nmcli_wrapper, pin, system
 from .services.beacon_cache import BeaconCache, assignments
 from .services.incident_poller import IncidentPoller
 from .services.print_agent import PrintAgent
@@ -63,6 +63,12 @@ _CORS_ORIGINS = {
 # signatures with typing.get_type_hints() which only sees module globals, so
 # closure-local classes fall back to query-parameter parsing and the route
 # always 422s with "field 'body' required".
+
+class DymoBody(BaseModel):
+    queue: str = Field(max_length=64)
+    stock: str = Field(max_length=12)
+    automatic: bool = False
+
 
 class WifiConnectBody(BaseModel):
     ssid: str = Field(..., min_length=1, max_length=64)
@@ -628,6 +634,25 @@ def create_app() -> FastAPI:
     ) -> None:
         if not pin.admin_session_valid(x_admin_session, request.app.state.admin_sessions):
             raise HTTPException(status_code=401, detail="Admin session required.")
+
+    @app.get("/admin/printer", dependencies=[Depends(require_admin)])
+    def printer_status():
+        return dict(dymo.status(), last=app.state.print_agent.last_usb_status)
+
+    @app.post("/admin/printer", dependencies=[Depends(require_admin)])
+    def printer_configure(body: DymoBody):
+        try:
+            dymo.configure(body.queue, body.stock, body.automatic)
+            return dict(dymo.status(), last=app.state.print_agent.last_usb_status)
+        except dymo.PrinterError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/admin/printer/test", dependencies=[Depends(require_admin)])
+    def printer_test(body: DymoBody):
+        try:
+            return {"job": dymo.test_badge(body.queue, body.stock)}
+        except dymo.PrinterError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/admin", response_class=HTMLResponse)
     async def admin_index(request: Request):

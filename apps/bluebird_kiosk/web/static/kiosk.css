@@ -354,7 +354,8 @@ label {
   color: var(--bb-muted);
   font-weight: 500;
   flex: 1;
-  min-width: 120px;
+  min-width: 98px;
+  padding-inline: 10px;
 }
 .tabs button.active {
   background: var(--bb-blue-light);
@@ -590,3 +591,12 @@ body.osk-keyboard-open {
 .wizard-body:has(.osk-open) .step-footer {margin-top:10px}
 .wizard-body:has(.osk-open) .modal-back {top:0;bottom:340px;overflow:auto;padding-top:8px}
 .wizard-body:has(.osk-open) .modal-card {padding:16px}
+
+.pane[data-tab="printer"] select { margin: 6px 0 14px; }
+.pane[data-tab="printer"] .meta { margin: 6px 0 12px; line-height: 1.4; }
+.pane[data-tab="printer"] details { border-top: 1px solid var(--bb-border); padding: 12px 0; }
+.pane[data-tab="printer"] summary { cursor: pointer; font-weight: 600; }
+.pane[data-tab="printer"] details label { margin: 16px 0; text-transform: none; font-size: 17px; }
+#usb-auto { width: 22px; height: 22px; vertical-align: middle; }
+#usb-status { color: #bdd6ff; }
+#usb-test { margin: 0 8px 10px 0; }
