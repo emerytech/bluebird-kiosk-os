@@ -1,148 +1,21 @@
 #cloud-config
-# BlueBird Kiosk OS — Ubuntu 24.04 Server autoinstall config.
-#
-# Loaded by Subiquity when the ISO boots in autoinstall mode. The build-iso.sh
-# script in this directory embeds this file at /nocloud/user-data inside the
-# remastered ISO, with `ds=nocloud;s=/cdrom/nocloud/` on the kernel cmdline.
-#
-# Behavior:
-#   - Wipes the first internal disk, installs Ubuntu Server 24.04
-#   - Creates user `bluebird` with the default password (see identity.password)
-#   - Hostname `bluebird-kiosk` — the firstboot wizard can rename later
-#   - SSH server installed + enabled
-#   - At the very end of curtin's chroot, late-commands curls down the
-#     /api/public/install-kiosk.sh bootstrap from bluebirdalerts.com and runs
-#     it, which apt-installs sway/chromium/etc, drops the kiosk launcher
-#     scripts + systemd units, and configures Plymouth + GRUB. The next boot
-#     lands directly in the BlueBird firstboot wizard (WiFi → slug → PIN).
-#
-# Default credentials baked into the image (override post-install if needed):
-#   username:  bluebird
-#   password:  bluebird2026!!
-#
-# Subiquity will stop at the network step only if no Ethernet auto-config
-# works — interactive-sections: [network] makes the network UI visible so
-# the operator can pick WiFi + enter the password on WiFi-only kiosks. On
-# Ethernet, the step shows DHCP-on-eth0 working and the operator just
-# clicks Done.
-
 autoinstall:
   version: 1
-
-  # Stop here interactively if the operator needs to pick a WiFi network.
-  # Ethernet just shows the auto-DHCP screen and one click moves past it.
-  interactive-sections:
-    - network
-
-  # Pre-storage cleanup — runs in the installer environment BEFORE Subiquity
-  # discovers block devices. Field-reported failure on a kiosk that was
-  # previously running Windows (hibernated + Fast Startup on):
-  #
-  #   Windows is hibernated, refused to mount.
-  #   ntfs-3g: The disk contains an unclean file system (0, 0).
-  #   GPT PMBR size mismatch (5415515 != 240353279) ...
-  #   Timed out waiting for udev queue being empty.
-  #   [!!!!!] Failed to start up manager. Freezing execution.
-  #
-  # Subiquity's storage probe tries to mount EVERY partition to populate the
-  # "you're about to wipe this" preview, and on a hibernated NTFS partition
-  # that mount hangs, blocking udev, and systemd kills the installer.
-  #
-  # We don't need any of that data — `storage.layout: direct` is going to
-  # wipe the whole disk anyway. So before Subiquity probes, zap every
-  # partition table on every non-removable block device:
-  #
-  #   wipefs -af              clears LUKS/RAID/LVM/Bootloader signatures
-  #   sgdisk --zap-all        wipes BOTH GPT headers + protective MBR
-  #   dd 1MB of zeros         flattens any signature wipefs missed
-  #
-  # Removable disks (USB sticks — including the installer's own boot media)
-  # are excluded via `/sys/block/*/removable`. The loop tolerates missing
-  # sgdisk / wipefs by falling through to dd.
-  early-commands:
-    - |
-      set -e
-      for dev in /sys/block/sd* /sys/block/nvme*n* /sys/block/mmcblk* /sys/block/vd*; do
-        [ -d "$dev" ] || continue
-        name="$(basename "$dev")"
-        if [ "$(cat "$dev/removable" 2>/dev/null || echo 1)" = "1" ]; then
-          echo "skip removable /dev/$name"
-          continue
-        fi
-        echo "wiping /dev/$name (pre-Subiquity)"
-        umount -A --recursive "/dev/$name"* 2>/dev/null || true
-        swapoff -a 2>/dev/null || true
-        wipefs -af "/dev/$name" 2>/dev/null || true
-        sgdisk --zap-all "/dev/$name" 2>/dev/null || true
-        dd if=/dev/zero of="/dev/$name" bs=1M count=10 conv=fsync 2>/dev/null || true
-      done
-      partprobe 2>/dev/null || true
-      udevadm settle --timeout=10 || true
-
-  identity:
-    hostname: bluebird-kiosk
-    username: bluebird
-    realname: BlueBird Kiosk Operator
-    # SHA-512 crypt hash of "bluebird2026!!" (deterministic salt — fine for
-    # a default password baked into a public installer image; rotate via
-    # `passwd bluebird` after first login if you want to harden).
-    password: "$6$BlueBirdKi$mv2EW78jM3GnTRLICXJ4P04DQ8JeXYno9xlNduq5I0Iuqy7y66p8KRuwOEjiHbismPDBuURA0upUpv6vfokew0"
-
+  # Let the operator select storage, review the plan and create a unique account.
+  # No pre-partition scripts or automatic storage plan.
+  interactive-sections: [network, storage, identity]
   locale: en_US.UTF-8
   keyboard:
     layout: us
-
-  # Auto-detect timezone from the public IP at install time. Falls back to UTC
-  # if the IP geolocation lookup fails.
-  timezone: geoip
-
-  # Wipe the first internal disk. `direct` skips LVM — simpler for a kiosk
-  # which doesn't need snapshots or resizable volumes.
-  storage:
-    layout:
-      name: direct
-
   ssh:
-    install-server: true
-    allow-pw: true
-    # Dedicated fleet key baked in so the kiosk is reachable immediately after
-    # install — matches the existing kiosk fleet (ssh bluebird@<kiosk-ip>).
-    authorized-keys:
-      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINBeS9ym07a9bKo8GDs31wyDQFduWhML4GXHzanzLX0i bluebird-kiosk-claude-20260514
-
-  # The kiosk install bootstrap pulls everything else (sway, chromium, etc.).
-  # We only need enough here to run the bootstrap itself.
-  packages:
-    - curl
-    - ca-certificates
-    - git
-    - sudo
-    - openssh-server
-
-  # Skip the Canonical-curated post-install "would you like to install
-  # snap X" step. Snap chromium specifically would conflict with the
-  # xtradeb-PPA chromium our installer drops.
-  snaps: []
-
-  # Don't run apt-get upgrade during install — it's slow and the kiosk's
-  # unattended-upgrades will pick up patches on the schedule the installer
-  # configures (security pocket only, 03:00 reboot window).
+    install-server: false
+    allow-pw: false
   refresh-installer:
     update: false
-
-  # Final step: download and run the BlueBird kiosk bootstrap inside the
-  # curtin chroot. The bootstrap apt-installs sway/chromium/greetd/etc,
-  # drops the kiosk launcher scripts + systemd units, activates the
-  # Plymouth splash, and configures GRUB. On the next boot the kiosk
-  # lands directly in the BlueBird firstboot wizard.
-  #
-  # `|| true` so a partial bootstrap failure doesn't abort the autoinstall —
-  # the operator can re-run the bootstrap by hand from the booted system
-  # if something inside the chroot stage misbehaves (e.g. sysctl -w in
-  # a chroot can fail; the underlying persistence file is still written).
   late-commands:
-    - 'curtin in-target --target=/target -- bash -c "curl -fsSL https://bluebirdalerts.com/api/public/install-kiosk.sh | bash" || true'
-
-  # Reboot after install completes — autoinstall default already does this,
-  # but stating it explicitly makes the intent visible.
+    - cd /cdrom/bluebird && sha256sum -c payload.sha256
+    - mkdir -p /target/opt/bluebird-setup
+    - tar -xzf /cdrom/bluebird/payload.tar.gz -C /target/opt/bluebird-setup
+    - cp /cdrom/bluebird/REVISION /target/opt/bluebird-setup/kiosk-os/REVISION
+    - curtin in-target --target=/target -- bash /opt/bluebird-setup/kiosk-os/install/install.sh --lockdown
   shutdown: reboot
