@@ -544,3 +544,36 @@ body.osk-keyboard-open {
   gap: 10px;
   margin-top: 18px;
 }
+
+/* Local assets and the same navy palette as the installer. */
+.wizard-body {background:radial-gradient(ellipse at 70% 94%, #113967,transparent 58%),linear-gradient(140deg,#071326,#0b2144)}
+#sky {position:fixed;inset:0;pointer-events:none}
+.wizard {position:relative}
+.wizard-header {background:#06152ccf;border-color:#2b466a;padding:12px 4%}
+.wizard-body .brand-mark {font-size:21px;font-weight:700}
+.wizard-body .step-inner {padding:clamp(20px,3vw,46px);max-width:790px;background:#0d213dee;border:1px solid #335172;border-radius:26px}
+.wizard-body .step.active {margin-block:auto}
+.wizard-body .wizard-main {align-items:flex-start;padding:18px}
+.wizard-body .step h1 {font-size:clamp(29px,3.25vw,46px);letter-spacing:-1.5px}
+.wizard-body .step-meta {color:#81caff;font-weight:700;letter-spacing:2px}
+.wizard-body .primary {background:linear-gradient(115deg,#2269e6,#1152ca);border:1px solid #498ffd}
+.wizard-body .ghost {border-color:#496485}
+.wizard-body .link {color:#b3ceef;background:none;padding:8px 0}
+.wizard-body .dot-step {background:#354e70}
+.wizard-body .dot-step.current {background:#8cd8ff;box-shadow:0 0 16px #82bfff}
+.wizard-body .dot-step.done {background:#53deb9}
+.wizard-body .step-footer {flex-wrap:wrap;gap:10px}
+.wizard-body [hidden] {display:none!important}
+.journey,.pair-grid {display:flex;align-items:center;flex-wrap:wrap;gap:16px}
+.journey div {padding:16px 18px;background:#183456;border-radius:14px;color:#c7e3ff;font-weight:600}
+.pair-grid {margin:18px 0 4px;gap:26px}
+.pair-grid div {flex:1 1 240px;overflow-wrap:anywhere}
+.pair-grid p {color:#cadcf5;margin:6px 0;line-height:1.5}
+#pair-code {display:block;margin:10px 0;font:bold clamp(27px,3.4vw,43px) monospace;letter-spacing:2px}
+#qr {border-radius:12px;image-rendering:pixelated}
+#pair-status {font-size:16px;color:#91d5ff}
+@media (min-width:700px) {
+  .wizard-body .pin-group {width:48%;display:inline-block;vertical-align:top;margin:0}
+  .wizard-body .numpad {margin:10px auto;gap:6px}
+  .wizard-body .numpad button {min-height:54px;height:55px;padding:4px}
+}

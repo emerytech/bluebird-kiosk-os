@@ -6,11 +6,12 @@
   <title>BlueBird Kiosk OS — Setup</title>
   <link rel="stylesheet" href="/static/kiosk.css">
 </head>
-<body class="wizard-body">
+<body class="wizard-body" data-linked="{{ 'yes' if linked else 'no' }}">
+  <canvas id="sky" aria-hidden="true"></canvas>
   <div class="wizard">
     <header class="wizard-header">
       <div class="brand-mark">
-        <div class="dot"></div>
+        <img src="/static/setup-logo.png" width="42" alt="">
         <span>BlueBird Kiosk OS</span>
       </div>
       <div class="progress">
@@ -26,21 +27,18 @@
       <!-- Step 0: Welcome -->
       <section class="step active" data-step="0">
         <div class="step-inner">
-          <h1>Welcome</h1>
-          <p class="lead">
-            This wizard sets up the kiosk in four steps: network, license code,
-            and an admin PIN. It takes about two minutes.
-          </p>
-          <footer class="step-footer">
-            <button id="btn-start" class="primary">Begin Setup</button>
-          </footer>
+          <div class="step-meta">BLUEBIRD &nbsp; / &nbsp; SCREEN SETUP</div>
+          <h1>Welcome to BlueBird</h1>
+          <p class="lead">Connect this player to your school and get your first screen ready for Legacy Wall or Beacon Board.</p>
+          <div class="journey"><div>01 &nbsp; Network</div><div>02 &nbsp; Pair screen</div><div>03 &nbsp; Set PIN</div></div>
+          <footer class="step-footer"><button id="btn-start" class="primary">Set up this screen →</button></footer>
         </div>
       </section>
 
       <!-- Step 1: Network -->
       <section class="step" data-step="1">
         <div class="step-inner">
-          <div class="step-meta">Step 1 of 4</div>
+          <div class="step-meta">Step 1 of 3</div>
           <h1>Network</h1>
           <p class="lead" id="net-summary">Checking network status…</p>
           <div class="wifi-list" id="wifi-list">Scanning…</div>
@@ -53,8 +51,24 @@
       <!-- Step 2: License code -->
       <section class="step" data-step="2">
         <div class="step-inner">
-          <div class="step-meta">Step 2 of 4</div>
-          <h1>License Code</h1>
+          <div class="step-meta">Step 2 of 3</div>
+          <h1>Pair your screen</h1>
+          <div id="scan">
+            <div class="pair-grid">
+              <img id="qr" hidden width="190" height="190" alt="Scan to open BlueBird activation">
+              <div>
+                <p>Scan with your phone or go to<br><b>bluebirdalerts.com/activate</b></p>
+                <strong id="pair-code"></strong>
+                <p id="pair-status" role="status">Getting your code…</p>
+              </div>
+            </div>
+            <footer class="step-footer">
+              <button class="ghost" id="manual">Enter license instead</button>
+              <button class="primary" id="new-code">New code</button>
+              <button class="primary" id="confirm" hidden>Confirm school</button>
+            </footer>
+          </div>
+          <div id="manual-form" hidden>
           <p class="lead">
             Enter the BlueBird kiosk license code provided by your administrator.
             It looks like <code>BB-XXXX-XXXX-XXXX</code> and ties this device to
@@ -66,16 +80,18 @@
                  placeholder="BB-XXXX-XXXX-XXXX" maxlength="20">
           <p class="hint" id="license-hint"></p>
           <footer class="step-footer">
-            <button id="btn-license-back" class="ghost">← Back</button>
+            <button id="btn-license-back" class="ghost">← Pair by QR</button>
             <button id="btn-license" class="primary">Continue →</button>
           </footer>
+          </div>
+          <button id="back-net" class="link">← Network</button>
         </div>
       </section>
 
       <!-- Step 3: Admin PIN -->
       <section class="step" data-step="3">
         <div class="step-inner">
-          <div class="step-meta">Step 3 of 4</div>
+          <div class="step-meta">Step 3 of 3</div>
           <h1>Admin PIN</h1>
           <p class="lead">
             Set a 6-digit PIN for on-site staff to access the device-admin
@@ -117,7 +133,7 @@
           </div>
 
           <footer class="step-footer">
-            <button id="btn-pin-back" class="ghost">← Back</button>
+
             <button id="btn-finalize" class="primary">Finish Setup</button>
           </footer>
         </div>
@@ -128,8 +144,7 @@
         <div class="step-inner">
           <h1>All set</h1>
           <p class="lead">
-            Setup complete. The kiosk will reboot in a moment and start showing
-            Legacy Wall automatically.
+            Your player will restart. Check its status in Screen Command Center and assign your published content.
           </p>
         </div>
       </section>
@@ -162,6 +177,7 @@
   </div>
 
   <script src="/static/osk.js"></script>
+  <script src="/static/sky.js"></script>
   <script src="/static/firstboot.js"></script>
 </body>
 </html>

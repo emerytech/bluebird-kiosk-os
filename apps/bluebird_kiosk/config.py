@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import tempfile
 import shlex
 from pathlib import Path
 from typing import Dict, Optional
@@ -182,11 +183,11 @@ def read_license_token() -> Optional[str]:
 
 def write_license_token(token: str) -> None:
     LICENSE_TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
-    LICENSE_TOKEN_PATH.write_text(token.strip() + "\n", encoding="utf-8")
-    try:
-        os.chmod(LICENSE_TOKEN_PATH, 0o600)
-    except OSError:
-        pass
+    with tempfile.NamedTemporaryFile(mode="w", dir=LICENSE_TOKEN_PATH.parent, delete=False) as stream:
+        stream.write(token.strip() + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(stream.name, LICENSE_TOKEN_PATH)
 
 
 def has_license() -> bool:

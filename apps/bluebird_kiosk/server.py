@@ -194,6 +194,8 @@ def create_app() -> FastAPI:
         redoc_url=None,
         openapi_url=None,
     )
+    from .services.pairing import Pairing
+    setup = Pairing()
     app.state.admin_sessions = {}
     # Single-slot store for the pending display revert. Holds the token
     # of the most recent /admin/display/apply that needs confirmation;
@@ -218,6 +220,13 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def _track_page_activity(request: Request, call_next):
+        if request.url.path.startswith("/firstboot/"):
+            if config.is_configured():
+                return JSONResponse({"detail": "Setup already complete."}, status_code=403)
+            if (request.headers.get("host") != "127.0.0.1:7311"
+                    or (request.method == "POST" and
+                        request.headers.get("origin") != "http://127.0.0.1:7311")):
+                return JSONResponse({"detail": "Local setup only."}, status_code=403)
         if request.url.path != "/_health":
             request.app.state.last_page_activity = time.monotonic()
         return await call_next(request)
@@ -263,7 +272,8 @@ def create_app() -> FastAPI:
                 "admin_locked.html",
                 {"request": request, "has_pin": pin.has_pin()},
             )
-        return templates.TemplateResponse("firstboot.html", {"request": request})
+        return templates.TemplateResponse("firstboot.html", {"request": request, "linked": config.has_license() and bool(config.read_config().get("SCHOOL_SLUG"))},
+                                          headers={"X-Frame-Options": "DENY", "Cache-Control": "no-store"})
 
     # ── First-boot wizard ────────────────────────────────────────────────────
 
@@ -271,7 +281,8 @@ def create_app() -> FastAPI:
     async def firstboot_index(request: Request):
         if config.is_configured():
             return _redirect("/")
-        return templates.TemplateResponse("firstboot.html", {"request": request})
+        return templates.TemplateResponse("firstboot.html", {"request": request, "linked": config.has_license() and bool(config.read_config().get("SCHOOL_SLUG"))},
+                                          headers={"X-Frame-Options": "DENY", "Cache-Control": "no-store"})
 
     @app.get("/firstboot/wifi/scan")
     async def firstboot_wifi_scan():
@@ -302,8 +313,20 @@ def create_app() -> FastAPI:
             {"exists": slug_exists_remote(cfg["BLUEBIRD_BACKEND"], body.slug)}
         )
 
+    @app.post("/firstboot/pair/{action}")
+    def pair_screen(action: str, request: Request):
+        result = setup.handle(action, request.headers.get("x-setup-attempt"))
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
     @app.post("/firstboot/license/redeem")
-    async def firstboot_license_redeem(body: LicenseBody):
+    def firstboot_license_redeem(body: LicenseBody):
+        with setup.lock:
+            if config.is_configured() or config.has_license():
+                raise HTTPException(409, "Already linked.")
+            setup.reset()
+            return _redeem(body)
+
+    def _redeem(body: LicenseBody):
         """Trade a license code for a bearer token. Persists the token to
         /etc/bluebird/license.token and records the slug + tenant name
         into kiosk.conf so the rest of the wizard knows which school we
@@ -367,7 +390,13 @@ def create_app() -> FastAPI:
         )
 
     @app.post("/firstboot/finalize")
-    async def firstboot_finalize(body: FinalizeBody):
+    def firstboot_finalize(body: FinalizeBody):
+        with setup.lock:
+            if config.is_configured():
+                raise HTTPException(409, "Setup already complete.")
+            return _finish_pin(body)
+
+    def _finish_pin(body: FinalizeBody):
         # By the time we get here, the license redeem step has already
         # persisted SCHOOL_SLUG + LEGACY_WALL_URL into kiosk.conf and
         # written the bearer token to /etc/bluebird/license.token. We just
