@@ -2,6 +2,12 @@
 
 Internal pilot for dedicated Intel or AMD 64-bit players. QR pairing requires the corresponding BlueBird server pilot. This branch does not change the fleet release or enable pairing in production. Older media can erase storage without confirmation. Reject older, unsigned or unverified media. For an existing paired player use [supervised updates](STAGED_UPDATES.md).
 
+## Only need a browser?
+
+For public signage on a compatible online TV, skip installation and pairing. In the BlueBird admin console, select the campus and open **Signage → Browser display links** when available. Choose the Beacon Board display page or the Legacy Wall full-screen slideshow. Copy the entire URL and open it in a signed-out browser on the display. Use full screen, prevent sleep and test reopening after restart. Only share content intended for the public. Screen allowances still apply.
+
+Existing consoles also offer public links in the individual editors. The regular Legacy Wall link includes navigation. Browser links do not provide managed emergency takeover, offline recovery or remote device controls. For those features, continue with the managed installation.
+
 ## Before you touch a disk
 
 1. Get authorization to repurpose the player. Verify the backup can be restored and record recovery keys. Write down the target drive model and size. Unplug external storage and extra drives.
