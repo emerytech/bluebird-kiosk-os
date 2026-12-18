@@ -48,19 +48,49 @@ def asleep():
     return all_asleep(outputs)
 
 
-def quiet(config):
+def request_update(config, item):
+    import requests
+    import re
+    cfg = config.read_config()
+    base = cfg["BLUEBIRD_BACKEND"].rstrip("/")
+    token = config.read_license_token()
+    if not token or base not in ("https://bluebirdalerts.com", "https://bluebird-alerts.com"):
+        raise ValueError("unavailable")
+    if cfg.get("DISPLAY_MODE") != "visitor":
+        raise ValueError("wrong mode")
+    path = "/api/public/kiosk/visitor-update"
+    limit = 4096
+    if item != "assignment":
+        if not re.fullmatch("[0-9a-f]{64}", item):
+            raise ValueError("digest")
+        path += "/" + item + ".zip"
+        limit = 8 * 1024**2
+    with requests.Session() as session:
+        session.trust_env = False
+        with session.get(base + path, headers={"Authorization": "Bearer " + token, "Accept-Encoding": "identity"},
+                         timeout=15, stream=True, allow_redirects=False) as response:
+            if response.status_code != 200 or response.headers.get("Content-Encoding"):
+                raise ValueError("no response")
+            body = response.raw.read(limit + 1)
+            if not 0 < len(body) <= limit:
+                raise ValueError("response length")
+            sys.stdout.buffer.write(body)
+
+
+def quiet(config, visitor=False):
     import requests
     cfg = config.read_config()
     base = cfg["BLUEBIRD_BACKEND"].rstrip("/")
     token = config.read_license_token()
     if (not token or base not in ("https://bluebirdalerts.com", "https://bluebird-alerts.com")
-            or cfg.get("DISPLAY_MODE") not in ("legacy_wall", "signage")
+            or cfg.get("DISPLAY_MODE") not in (("visitor",) if visitor else ("legacy_wall", "signage"))
             or cfg.get("PRINT_AGENT_ENABLED", "").lower() not in ("", "0", "false", "no")
-            or cfg.get("KIOSK_URL") or not asleep()):
+            or cfg.get("KIOSK_URL") or (not visitor and not asleep())):
         return False
     with requests.Session() as session:
         session.trust_env = False
-        response = session.get(base + "/api/public/kiosk/active-incident",
+        path = "/api/public/kiosk/visitor-update/clear" if visitor else "/api/public/kiosk/active-incident"
+        response = session.get(base + path,
                                headers={"Authorization": "Bearer " + token, "Cache-Control": "no-cache"},
                                timeout=4, allow_redirects=False)
         if response.status_code != 200:
@@ -69,7 +99,7 @@ def quiet(config):
     stamp = datetime.fromisoformat(data["server_ts"])
     return (data.get("active") is False and data.get("is_active") is False
             and not data.get("degraded") and stamp.tzinfo is not None
-            and abs(time.time() - stamp.timestamp()) < 15 and asleep())
+            and abs(time.time() - stamp.timestamp()) < 15 and (visitor or asleep()))
 
 
 def preview():
@@ -100,5 +130,7 @@ if __name__ == "__main__":
             cfg = config.read_config()
             if cfg["SCHOOL_SLUG"] and cfg["DEVICE_ID"] and config.is_configured():
                 print(hashlib.sha256((cfg["SCHOOL_SLUG"] + "\0" + cfg["DEVICE_ID"]).encode()).hexdigest())
-        elif sys.argv[1] == "quiet" and quiet(config):
+        elif sys.argv[1] == "request":
+            request_update(config, sys.argv[2])
+        elif sys.argv[1] in ("quiet", "visitor-quiet") and quiet(config, sys.argv[1] == "visitor-quiet"):
             print("quiet")

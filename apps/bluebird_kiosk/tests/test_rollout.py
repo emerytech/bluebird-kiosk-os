@@ -367,3 +367,64 @@ def test_health_wait_has_wall_clock_limit(monkeypatch):
     monkeypatch.setattr(device, "health", stall)
     assert not device.Device().healthy("baseline")
     assert elapsed[0] <= 36
+
+
+def test_signed_visitor_activation_and_downgrade_guard(k):
+    import base64
+    import visitor
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    private = Ed25519PrivateKey.generate()
+    public = private.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+    release = dict(channel="visitor-v1", revision=k.p["revision"], bytes=len(k.body),
+                   sha256=k.p["sha256"], sequence=3)
+    signature = private.sign(json.dumps(release, sort_keys=True, separators=(",", ":")).encode())
+    record = dict(release=release, signature=base64.b64encode(signature).decode(),
+                  device_sha256=k.p["device_sha256"], expires=NOW + 1800, action="activate")
+    k.p = visitor.verify(record, public, {"sequence": 0}, NOW)
+    k.quiet = False
+    assert k.run() == "deferred"
+    k.quiet = True
+    assert k.run() == "installed"
+    floor = json.loads((k.path / "visitor-sequence.json").read_text())
+    assert floor == {"sequence": 3, "sha256": k.active}
+    with pytest.raises(ValueError, match="rollback"):
+        visitor.verify(record, public, {"sequence": 4}, NOW)
+    release["sequence"] += 1
+    with pytest.raises(InvalidSignature):
+        visitor.verify(record, public, floor, NOW)
+
+
+def test_visitor_jobs_exclude_activation(tmp_path, monkeypatch):
+    from bluebird_kiosk.services import dymo
+    import fcntl
+    lock = tmp_path / "visitor.lock"
+    lock.touch()
+    monkeypatch.setattr(dymo, "UPDATE_KEY", lock)
+    monkeypatch.setattr(dymo, "UPDATE_LOCK", lock)
+    with lock.open("rb") as updater:
+        with dymo.visitor_activity() as allowed:
+            assert allowed
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(updater, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(updater, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with dymo.visitor_activity() as allowed:
+            assert not allowed
+
+
+def test_visitor_requires_fresh_clear_without_sleep(monkeypatch):
+    import requests
+    check = runpy.run_path(str(TOOLS / "rollout-check.py"))["quiet"]
+    cfg = dict(BLUEBIRD_BACKEND="https://bluebirdalerts.com", DISPLAY_MODE="visitor")
+    config = SimpleNamespace(read_config=lambda: cfg, read_license_token=lambda: "synthetic")
+    answer = dict(active=False, is_active=False, server_ts=datetime.now(timezone.utc).isoformat())
+
+    def get(session, url, **kwargs):
+        assert url.endswith("/visitor-update/clear") and not kwargs["allow_redirects"]
+        return SimpleNamespace(status_code=200, json=lambda: answer)
+    monkeypatch.setattr(requests.Session, "get", get)
+    assert not check(config)
+    assert check(config, visitor=True)
+    answer["active"] = True
+    assert not check(config, visitor=True)

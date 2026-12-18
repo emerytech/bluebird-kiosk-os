@@ -31,7 +31,7 @@ jobs:
         run: |
           python -m pip install 'fastapi==0.119.1' 'httpx==0.28.1' 'pydantic>=2,<3' \
             'uvicorn>=0.27,<1' 'jinja2>=3.1,<4' 'requests>=2.31,<3' \
-            'bcrypt>=4,<6' python-multipart 'pytest>=8,<10' 'pytest-socket==0.7.0' 'qrcode[pil]>=7.4,<9'
+            'cryptography>=42' 'bcrypt>=4,<6' python-multipart 'pytest>=8,<10' 'pytest-socket==0.7.0' 'qrcode[pil]>=7.4,<9'
       - name: Run synthetic kiosk suite
         run: |
           sandbox=$(mktemp -d)

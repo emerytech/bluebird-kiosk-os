@@ -1,6 +1,8 @@
 """Local DYMO output. Only render plain badge text, never send ZPL to a DYMO."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 import re
@@ -173,6 +175,37 @@ def print_one(queue, stock, lines, *, local_test=False):
         _LOCK.release()
 
 
+UPDATE_KEY = Path("/etc/bluebird-visitor.pub")
+UPDATE_LOCK = Path("/opt/bluebird-rollout/visitor.lock")
+
+
+@contextmanager
+def visitor_activity():
+    """Keep the updater out of a visitor request or claim-to-ack print cycle."""
+    if not UPDATE_KEY.exists():
+        yield True
+        return
+    try:
+        stream = UPDATE_LOCK.open("rb")
+    except OSError:
+        yield False
+        return
+    with stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+
+
 def test_badge(queue, stock):
+    with visitor_activity() as ready:
+        if not ready:
+            raise PrinterError("Update in progress. Try again shortly.")
+        return _test_badge(queue, stock)
+
+
+def _test_badge(queue, stock):
     return print_one(queue, stock, ["TEST  /  NO ACCESS", "Sample Visitor", "Here to see: Front Desk",
                                    "Badge TEST", "Roll " + stock, "BlueBird Kiosk OS"], local_test=True)

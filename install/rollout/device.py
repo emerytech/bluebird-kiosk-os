@@ -1,4 +1,5 @@
 """Linux adapter. All school-facing reads and candidate imports are unprivileged."""
+import fcntl
 import http.client
 import json
 import os
@@ -7,19 +8,20 @@ import subprocess
 import sys
 import time
 
-from controller import ROOT, require, run, write
+from controller import ROOT, POLICY, require, run, write
+import visitor
 
 SYNC = "bluebird-kiosk-sync.service"
 ADMIN = "bluebird-admin.service"
-BIN = Path("/opt/bluebird-kiosk/bin")
+BIN = Path(__file__).resolve().parent
 DATA = Path("/var/lib/bluebird-kiosk")
 
 
-def kiosk(*args, timeout=15):
+def kiosk(*args, timeout=15, text=True):
     return subprocess.check_output(
         ["/usr/sbin/runuser", "-u", "bluebird-kiosk", "--", "/usr/bin/env", "-i",
          "PATH=/usr/bin:/bin", *map(str, args)], cwd="/", timeout=timeout,
-        stderr=subprocess.DEVNULL, text=True)
+        stderr=subprocess.DEVNULL, text=text)
 
 
 def unit(verb, *names):
@@ -37,6 +39,16 @@ def health():
 
 
 class Device:
+    managed = False
+    activity = None
+
+    def request(self, item):
+        return kiosk("/usr/bin/python3", "-I", "-B", BIN / "rollout-check.py",
+                     "request", item, timeout=45, text=False)
+
+    def download(self, policy):
+        yield self.request(policy["sha256"])
+
     def identity(self):
         return kiosk("/usr/bin/python3", "-I", BIN / "rollout-check.py", "identity").strip()
 
@@ -45,7 +57,17 @@ class Device:
 
     def safe(self):
         try:
-            return kiosk("/usr/bin/python3", "-I", BIN / "rollout-check.py", "quiet").strip() == "quiet"
+            clear = kiosk("/usr/bin/python3", "-I", BIN / "rollout-check.py",
+                          "visitor-quiet" if self.managed else "quiet").strip() == "quiet"
+            if clear and self.managed and self.activity is None:
+                stream = (ROOT / "visitor.lock").open("rb")
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    stream.close()
+                    return False
+                self.activity = stream
+            return clear
         except (OSError, subprocess.SubprocessError):
             return False
 
@@ -68,6 +90,8 @@ class Device:
 
     def restart(self):
         unit("restart", ADMIN, SYNC)
+        if self.managed:
+            unit("restart", "bluebird-heartbeat.service")
 
     def healthy(self, slot):
         good = 0
@@ -81,6 +105,8 @@ class Device:
                     continue
                 subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", SYNC],
                                check=True, timeout=3)
+                if self.managed:
+                    unit("is-active", "bluebird-heartbeat.service")
                 pair = tuple(subprocess.check_output(
                     ["/usr/bin/systemctl", "show", "-p", "MainPID", "--value", name],
                     text=True, timeout=3).strip() for name in (ADMIN, SYNC))
@@ -101,7 +127,14 @@ class Device:
 def main():
     os.umask(0o022)
     try:
-        phase = run(ROOT, Device())
+        device = Device()
+        if visitor.KEY.exists():
+            require(not POLICY.exists(), "conflicting policies")
+            device.managed = True
+            phase = run(ROOT, device, read_policy=lambda: visitor.assigned(device),
+                        download=device.download)
+        else:
+            phase = run(ROOT, device)
         return int(phase in ("retry", "recovery_pending", "rolled_back"))
     except BlockingIOError:
         return 0

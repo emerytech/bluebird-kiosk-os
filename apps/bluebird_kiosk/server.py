@@ -944,6 +944,13 @@ def create_app() -> FastAPI:
 
     @app.post("/legacy-wall/api/visitor/checkin")
     async def visitor_checkin_proxy(request: Request):
+        with dymo.visitor_activity() as ready:
+            if not ready:
+                return JSONResponse({"error": "maintenance"}, status_code=503,
+                                    headers=_cors_headers(request))
+            return await forward_checkin(request)
+
+    async def forward_checkin(request: Request):
         cors = _cors_headers(request)
         token = config.read_license_token()
         if not token:

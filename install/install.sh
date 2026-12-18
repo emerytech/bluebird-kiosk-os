@@ -163,7 +163,7 @@ APT_PACKAGES=(
   # Python runtime for our app
   python3 python3-pip python3-venv
   python3-fastapi python3-uvicorn python3-jinja2 python3-pydantic
-  python3-bcrypt python3-requests python3-qrcode python3-pil
+  python3-cryptography python3-bcrypt python3-requests python3-qrcode python3-pil
 
   # Firmware for common WiFi/eth chips (distro-branched: see FIRMWARE_PKGS above)
   "${FIRMWARE_PKGS[@]}"

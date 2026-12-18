@@ -75,6 +75,10 @@ class PrintAgent:
     def poll_once(self) -> int:
         """One cycle: if enabled + enrolled, pull pending jobs, print each, ack. Returns the
         number of jobs handled (0 when disabled / not enrolled / nothing pending)."""
+        with dymo.visitor_activity() as ready:
+            return self._poll_unlocked() if ready else 0
+
+    def _poll_unlocked(self) -> int:
         cfg = config.read_config()
         usb = cfg.get("DYMO_AUTO") == "1"
         if usb:

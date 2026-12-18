@@ -22,7 +22,7 @@ REQUIRED = {"launcher", "bluebird_kiosk/__init__.py", "bluebird_kiosk/server.py"
             "bluebird_kiosk_cache_ext/manifest.json", "bluebird_kiosk_cache_ext/rules.json",
             "bluebird_kiosk/web/templates/legacy_wall.html",
             "bluebird_kiosk/web/templates/beacon_offline.html"}
-ALLOWED = re.compile(r"launcher|bluebird_kiosk_cache_ext/(manifest|rules)\.json|"
+ALLOWED = re.compile(r"launcher|bluebird_kiosk/web/static/setup-logo\.png|bluebird_kiosk_cache_ext/(manifest|rules)\.json|"
                      r"bluebird_kiosk/((services/)?\w+\.py|web/(static/[\w.-]+\.(css|js)|templates/\w+\.html))")
 
 
@@ -202,7 +202,8 @@ def transaction(root, system, read_policy, download, now):
             journal.unlink()
             flush(root)
             return status("retry")
-        if not (in_window(saved, now()) and system.safe() and in_window(saved, now())):
+        if not ((saved.get("visitor") or in_window(saved, now())) and system.safe()
+                and (saved.get("visitor") or in_window(saved, now()))):
             return status("recovery_pending")
         saved["step"] = "restoring"
         write(journal, saved)
@@ -230,7 +231,14 @@ def transaction(root, system, read_policy, download, now):
         return status("quarantined")
     if not (root / (target + ".zip")).exists():
         # Never prune a previous release to make room.
-        require(len(list(root.glob("*.zip"))) < 12, "review retained packages")
+        if "sequence" in p:
+            # Verified archives can be downloaded again. Keep the active and
+            # previous application directories intact for rollback.
+            for old in sorted(root.glob("*.zip"), key=lambda f: f.stat().st_mtime)[:-2]:
+                if re.fullmatch("[0-9a-f]{64}\.zip", old.name):
+                    old.unlink()
+        else:
+            require(len(list(root.glob("*.zip"))) < 12, "review retained packages")
         status("downloading")
     archive = stage(root, p, download)
     if p["action"] != "activate":
@@ -263,7 +271,7 @@ def transaction(root, system, read_policy, download, now):
         return status("deferred")
     previous = active
     write(journal, dict(previous=previous, target=target, step="preparing",
-                        zone=p["zone"], start=p["start"], end=p["end"]))
+                        zone=p["zone"], start=p["start"], end=p["end"], visitor="sequence" in p))
     try:
         system.pause_sync()
         system.prepare(dest)
@@ -279,6 +287,9 @@ def transaction(root, system, read_policy, download, now):
     except Exception:
         active = os.readlink(root / "current")
         return recover()
+    if "sequence" in p:
+        from visitor import remember
+        remember(root, p)
     (root / (target + ".pending")).unlink(missing_ok=True)
     journal.unlink()
     flush(root)
